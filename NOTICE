@@ -1,7 +1,43 @@
+Day card (@magpie-community/page-day-card)
+
+This version is licensed under the GNU Affero General Public License,
+version 3 only (AGPL-3.0-only); see LICENSE.
+
+It is derived from the day-card plugin in magpie-community/plugins
+(https://github.com/magpie-community/plugins, packages/day-card), which
+was released under the MIT License. That license requires its copyright
+and permission notice to stay with copies of the code it covers, so the
+notice is kept here, unchanged:
+
+    MIT License
+
+    Copyright (c) 2026 magpie-community contributors
+
+    Permission is hereby granted, free of charge, to any person obtaining a copy
+    of this software and associated documentation files (the "Software"), to deal
+    in the Software without restriction, including without limitation the rights
+    to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+    copies of the Software, and to permit persons to whom the Software is
+    furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in all
+    copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+    OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+    SOFTWARE.
+
+The receipt's typeface in page/fonts.js is a subset of Inconsolata, licensed
+under the SIL Open Font License 1.1; see page/fonts.LICENSE.txt.
+
 The Amp logo embedded in page/icons.js is an unmodified official brand asset:
 https://ampcode.com/logo-dark.svg
 https://ampcode.com/press-kit
 
 The logo is rendered in the receipt's ink without changing its proportions.
 Amp branding belongs to its respective owner and is not covered by this
-package's MIT license.
+package's license.

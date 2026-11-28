@@ -1,11 +1,11 @@
 {
   "name": "@magpie-community/page-day-card",
   "version": "0.3.5",
-  "description": "A page in magpie's window that draws a day, week, month or all of your AI usage as a card: tokens, cost, each agent and its models, your streak and your average day. Copy it as a picture or save it as a PNG",
-  "files": ["page", "README.md", "NOTICE"],
-  "keywords": ["magpie", "magpie-page", "usage", "tokens", "cost", "card"],
-  "license": "MIT",
-  "repository": { "type": "git", "url": "git+https://github.com/magpie-community/plugins.git", "directory": "packages/day-card" },
+  "description": "A page in magpie's window that prints a day, week, month or all of your AI usage as a thermal receipt: cost, tokens, each agent and its models, your streak and your average day, on paper whose tone, print distortion and creases you set. Copy it as a picture or save it as a PNG",
+  "files": ["page", "README.md", "NOTICE", "LICENSE"],
+  "keywords": ["magpie", "magpie-page", "usage", "tokens", "cost", "card", "receipt"],
+  "license": "AGPL-3.0-only",
+  "repository": { "type": "git", "url": "git+https://github.com/MournInk/New-Day-Card.git" },
   "engines": { "magpie": ">=0.1.3427" },
   "magpie": {
     "page": {

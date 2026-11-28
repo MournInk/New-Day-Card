@@ -587,6 +587,18 @@
       bot.addColorStop(1, `rgba(140, 108, 58, ${edgeA * 1.05})`);
       ctx.fillStyle = bot;
       ctx.fillRect(0, ph - 42, PW, 42);
+      // subtle thumb-wear / wallet-scuff smudges near edges on aged slips
+      for (let i = 0; i < 3; i++) {
+        const sx = i % 2 === 0 ? 18 + rnd() * 44 : PW - 18 - rnd() * 44;
+        const sy = ph * (0.18 + i * 0.28 + (rnd() - 0.5) * 0.12);
+        const r = 46 + rnd() * 38;
+        const sm = ctx.createRadialGradient(sx, sy, 0, sx, sy, r);
+        sm.addColorStop(0, `rgba(128, 98, 52, ${0.048 * k})`);
+        sm.addColorStop(0.6, `rgba(128, 98, 52, ${0.018 * k})`);
+        sm.addColorStop(1, "rgba(128, 98, 52, 0)");
+        ctx.fillStyle = sm;
+        ctx.fillRect(sx - r, sy - r, r * 2, r * 2);
+      }
     }
     ctx.restore();
   }
@@ -772,7 +784,7 @@
     bars.push(...[...guard].reverse());
     const totalUnits = bars.reduce((a, b) => a + b, 0);
     const u = width / totalUnits;
-    ctx.fillStyle = ink(0.92);
+    ctx.fillStyle = ink(0.9);
     let cx = x;
     for (let i = 0; i < bars.length; i++) {
       const bw = bars[i] * u;
@@ -784,7 +796,7 @@
     }
     ctx.fillStyle = MUTED;
     ctx.font = f(400, 10.2);
-    spaced(ctx, code, x + width / 2, y + height + 15, 2.2, width);
+    spaced(ctx, code, x + width / 2, y + height + 16, 2.2, width);
   }
 
   function slip(ctx, c, icons, scale, wear = 0, seed = 0, meta = {}) {
@@ -835,14 +847,15 @@
     let y = 0;
 
     // the title (the top's torn teeth are in [0, TOOTH], so the margin is below them)
-    y += 48 + TOOTH;
+    y += 24 + TOOTH;
     // quiet POS terminal stamp above the title
     const slipNo = String((seed % 9000) + 1000);
     const stamp = `MAGPIE POS · #${slipNo}`;
     ctx.fillStyle = MUTED;
     ctx.font = f(400, 10.4);
-    spaced(ctx, stamp, PW / 2, y - 26, 2.2, inner);
+    spaced(ctx, stamp, PW / 2, y, 2.2, inner);
 
+    y += 38;
     ctx.fillStyle = INK_STRONG;
     sized(ctx, 800, 32, c.title, inner);
     ctx.textAlign = "center";
@@ -856,22 +869,30 @@
       if (i) y += 21;
       row(h.label, h.value, y, { px: 12.6, labelColour: MUTED, valueColour: INK });
     });
-    y += 15;
+    y += 16;
     rule(y, true);
 
     // the day's cost
-    y += 28;
+    y += 30;
     ctx.fillStyle = MUTED;
-    ctx.font = f(400, 12.2);
+    ctx.font = f(400, 11.8);
     spaced(ctx, c.totalLabel, PW / 2, y, 3.0, inner);
-    y += 58;
+    y += 56;
     ctx.fillStyle = INK_STRONG;
     sized(ctx, 800, 58, c.total, inner);
     ctx.textAlign = "center";
     bleed(true, true);
     ctx.fillText(c.total, PW / 2, y);
     bleed(false);
-    y += 22;
+    if (c.totalNote) {
+      y += 22;
+      ctx.fillStyle = MUTED;
+      ctx.font = f(400, 10.2);
+      spaced(ctx, c.totalNote, PW / 2, y, 1.0, inner);
+      y += 16;
+    } else {
+      y += 22;
+    }
     rule(y, true);
 
     // streak, requests, against an average day
@@ -880,7 +901,7 @@
       if (i) y += 21;
       row(s.label, s.value, y, { px: 13.0, labelColour: INK_SOFT, valueColour: INK_STRONG, valueWeight: 700, leader: true });
     });
-    y += 15;
+    y += 16;
     rule(y);
 
     // each agent and its models, by cost
@@ -894,7 +915,7 @@
       ctx.fillText(c.empty, L, y);
     }
     for (const a of c.agents) {
-      y += 27;
+      y += 28;
       drawIcon(ctx, icons.get(a.icon), L, y - 15, 18, scale, 0.96);
       ctx.font = f(700, 15.0);
       ctx.fillStyle = INK_STRONG;
@@ -1066,6 +1087,19 @@
     ctx.strokeStyle = "rgba(255, 255, 255, 0.42)";
     ctx.lineWidth = 1.0;
     ctx.stroke(paper);
+    ctx.restore();
+    // subtle serrated tear fiber micro-highlights along top and bottom teeth
+    ctx.save();
+    const topRim = ctx.createLinearGradient(0, 0, 0, TOOTH + 2);
+    topRim.addColorStop(0, "rgba(255, 255, 255, 0.55)");
+    topRim.addColorStop(1, "rgba(255, 255, 255, 0)");
+    ctx.fillStyle = topRim;
+    ctx.fillRect(0, 0, PW, TOOTH + 2);
+    const botRim = ctx.createLinearGradient(0, ph - TOOTH - 2, 0, ph);
+    botRim.addColorStop(0, "rgba(40, 32, 22, 0)");
+    botRim.addColorStop(1, "rgba(40, 32, 22, 0.06)");
+    ctx.fillStyle = botRim;
+    ctx.fillRect(0, ph - TOOTH - 2, PW, TOOTH + 2);
     ctx.restore();
     ctx.strokeStyle = SHADE(0.065);
     ctx.lineWidth = 1.15;
@@ -1382,10 +1416,12 @@
   function openPop() {
     if (!grid.childElementCount) buildGrid();
     pop.hidden = false;
-    // the menu hangs from the button's right edge; where the toolbar wrapped
-    // and the button sits at the left, that runs off the page, so it hangs
-    // from the button's left edge instead
-    pop.classList.toggle("left", $("bg").getBoundingClientRect().right < pop.offsetWidth + 8);
+    // the menu hangs from the button's right edge by default, or from its left
+    // edge when the button sits near the left side of the bar (e.g. in the studio bar)
+    const rect = $("bg").getBoundingClientRect();
+    const canRight = rect.right >= pop.offsetWidth + 8;
+    const canLeft = window.innerWidth - rect.left >= pop.offsetWidth + 8;
+    pop.classList.toggle("left", !canRight || (canLeft && rect.left < window.innerWidth / 2));
     pop.classList.remove("closing");
     pop.classList.add("opening");
     $("bg").setAttribute("aria-expanded", "true");

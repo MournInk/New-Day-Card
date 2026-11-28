@@ -14,22 +14,28 @@
 </head>
 <body>
 <header>
-  <div class="spans" id="spans" role="radiogroup" data-t-label="spanLabel">
-    <button type="button" role="radio" data-span="day" data-t="spanDay">Day</button>
-    <button type="button" role="radio" data-span="week" data-t="spanWeek">Week</button>
-    <button type="button" role="radio" data-span="month" data-t="spanMonth">Month</button>
-    <button type="button" role="radio" data-span="all" data-t="spanAll">All</button>
-  </div>
-  <div class="days">
-    <button type="button" class="step" id="prev" aria-label="Previous day" data-t-label="prev"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M10 3.5 5.5 8l4.5 4.5"/></svg></button>
-    <div class="pick">
-      <button type="button" id="date" aria-haspopup="listbox" aria-expanded="false"><span id="date-text"></span><svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4.5 6.5 3.5 3.5 3.5-3.5"/></svg></button>
-      <ul id="menu" role="listbox" hidden></ul>
+  <div class="bar-row bar-nav">
+    <div class="spans" id="spans" role="radiogroup" data-t-label="spanLabel">
+      <button type="button" role="radio" data-span="day" data-t="spanDay">Day</button>
+      <button type="button" role="radio" data-span="week" data-t="spanWeek">Week</button>
+      <button type="button" role="radio" data-span="month" data-t="spanMonth">Month</button>
+      <button type="button" role="radio" data-span="all" data-t="spanAll">All</button>
     </div>
-    <button type="button" class="step" id="next" aria-label="Next day" data-t-label="next"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M6 3.5 10.5 8 6 12.5"/></svg></button>
-    <button type="button" id="today" data-t="today">Today</button>
+    <div class="days">
+      <button type="button" class="step" id="prev" aria-label="Previous day" data-t-label="prev"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M10 3.5 5.5 8l4.5 4.5"/></svg></button>
+      <div class="pick">
+        <button type="button" id="date" aria-haspopup="listbox" aria-expanded="false"><span id="date-text"></span><svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4.5 6.5 3.5 3.5 3.5-3.5"/></svg></button>
+        <ul id="menu" role="listbox" hidden></ul>
+      </div>
+      <button type="button" class="step" id="next" aria-label="Next day" data-t-label="next"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M6 3.5 10.5 8 6 12.5"/></svg></button>
+      <button type="button" id="today" data-t="today">Today</button>
+    </div>
+    <div class="actions">
+      <button type="button" id="copy" data-t="copy" disabled>Copy image</button>
+      <button type="button" id="save" data-t="save" disabled>Save PNG</button>
+    </div>
   </div>
-  <div class="share">
+  <div class="bar-row bar-paper">
     <div class="bgpick">
       <button type="button" id="bg" aria-haspopup="dialog" aria-expanded="false"><canvas id="bg-chip" aria-hidden="true"></canvas><span data-t="background">Background</span></button>
       <div id="bg-pop" role="dialog" data-t-label="background" hidden>
@@ -40,11 +46,11 @@
         <input type="file" id="file" accept="image/png,image/jpeg,image/webp" hidden>
       </div>
     </div>
-    <label class="ctl-slider"><span data-t="paperTone">Paper tone</span><input type="range" id="tone" min="0" max="100" step="1"></label>
-    <label class="ctl-slider"><span data-t="distortion">Distortion</span><input type="range" id="distort" min="0" max="100" step="1"></label>
-    <div class="ctl-toggle"><label><span data-t="creases">Paper creases</span><input type="checkbox" id="creases"></label><input type="range" id="depth" min="0" max="100" step="1" data-t-label="creaseDepth"></div>
-    <button type="button" id="copy" data-t="copy" disabled>Copy image</button>
-    <button type="button" id="save" data-t="save" disabled>Save PNG</button>
+    <div class="paper-ctls">
+      <label class="ctl-slider"><span data-t="paperTone">Paper tone</span><input type="range" id="tone" min="0" max="100" step="1"></label>
+      <label class="ctl-slider"><span data-t="distortion">Distortion</span><input type="range" id="distort" min="0" max="100" step="1"></label>
+      <div class="ctl-toggle"><label><span data-t="creases">Paper creases</span><input type="checkbox" id="creases"></label><input type="range" id="depth" min="0" max="100" step="1" data-t-label="creaseDepth"></div>
+    </div>
   </div>
 </header>
 <p class="status" id="status" role="status"></p>

@@ -217,7 +217,8 @@
   // The paper's outline. Both ends were torn on the printer's serrated bar:
   // each tooth a little uneven and its sides a little ragged, the tear as a
   // whole a little off square. The sides are slit straight, but a fold
-  // leaves a small nick in each, as deep as the fold (deep, as paintFold).
+  // leaves a small nick and slight inward pinch in each, as deep as the fold
+  // (deep, as paintFold), plus faint edge ripple where the thin stock rests.
   function receiptPath(ph, seed, folds, deep) {
     const rnd = mulberry32(seed ^ 0x9e3779b9);
     const paper = new Path2D();
@@ -229,6 +230,23 @@
       return (x) => k * (right ? x / PW : 1 - x / PW);
     };
     const head = lean(), foot = lean();
+    // gentle, organic edge bow so the long slit sides aren't ruler-flat
+    const sideBow = (phase, amp) => (y) => Math.sin((y / ph) * Math.PI * 2 + phase) * amp;
+    const rightBow = sideBow(rnd() * Math.PI * 2, 0.55 + rnd() * 0.35);
+    const leftBow = sideBow(rnd() * Math.PI * 2, 0.55 + rnd() * 0.35);
+    // folds pull the side edge very slightly inward across a soft span
+    const pinchAt = (y, side) => {
+      let d = 0;
+      for (const fd of folds) {
+        const fy = fd.y + (side * fd.tilt) / 2;
+        const dist = Math.abs(y - fy);
+        if (dist < 42) {
+          const w = Math.cos((dist / 42) * (Math.PI / 2));
+          d += (fd.ridge ? 0.45 : 0.75) * Math.min(1.5, deep) * w * w;
+        }
+      }
+      return d;
+    };
     let x0 = 0, y0 = TOOTH + head(0);
     // from the last point to (x, y), torn: a few points knocked off the line
     const tear = (x, y, n = 3) => {
@@ -253,24 +271,47 @@
       const x = (i + 1) * tw;
       tear(x, (i === teeth - 1 ? TOOTH : TOOTH + (rnd() - 0.5) * 1.8) + head(x));
     }
-    // a nick where a fold meets a side, `into` the paper
-    const nick = (x, y, into, down) => {
-      paper.lineTo(x, y - 2.4 * down);
-      paper.lineTo(x + into, y);
-      paper.lineTo(x, y + 2.4 * down);
+    // trace a long slit side between yStart and yEnd with subtle bow, fold
+    // pinch, and crisp crease nicks
+    const into = (fd) => (fd.ridge ? 0.38 : 0.68) * Math.min(1.5, deep);
+    const traceSide = (baseX, yStart, yEnd, dir, sideSign, bow) => {
+      const ordered = dir > 0 ? folds : [...folds].reverse();
+      const events = ordered.map((fd) => ({ y: fd.y + (sideSign * fd.tilt) / 2, fd }));
+      let cur = yStart;
+      const stepTo = (targetY) => {
+        const span = Math.abs(targetY - cur);
+        const steps = Math.max(1, Math.round(span / 28));
+        for (let k = 1; k <= steps; k++) {
+          const y = cur + ((targetY - cur) * k) / steps;
+          const x = baseX + bow(y) - sideSign * pinchAt(y, sideSign);
+          paper.lineTo(x, y);
+        }
+        cur = targetY;
+      };
+      for (const ev of events) {
+        const pre = ev.y - 2.6 * dir;
+        const post = ev.y + 2.6 * dir;
+        if ((dir > 0 && pre > cur && post < yEnd) || (dir < 0 && pre < cur && post > yEnd)) {
+          stepTo(pre);
+          const bx = baseX + bow(ev.y) - sideSign * pinchAt(ev.y, sideSign);
+          paper.lineTo(bx - sideSign * into(ev.fd), ev.y);
+          paper.lineTo(baseX + bow(post) - sideSign * pinchAt(post, sideSign), post);
+          cur = post;
+        }
+      }
+      stepTo(yEnd);
     };
-    const into = (fd) => (fd.ridge ? 0.35 : 0.6) * Math.min(1.5, deep);
-    for (const fd of folds) nick(PW, fd.y + fd.tilt / 2, -into(fd), 1);
-    x0 = PW;
-    y0 = ph - TOOTH - foot(PW);
-    paper.lineTo(x0, y0);
+    const rightEnd = ph - TOOTH - foot(PW);
+    traceSide(PW, TOOTH + head(PW), rightEnd, 1, 1, rightBow);
+    x0 = PW + rightBow(rightEnd) - pinchAt(rightEnd, 1);
+    y0 = rightEnd;
     for (let i = teeth - 1; i >= 0; i--) {
       const peak = i * tw + tw * (0.36 + rnd() * 0.28);
       tip(peak, ph - rnd() * 1.6 - foot(peak), -1);
       const x = i * tw;
       tear(x, ph - (i === 0 ? TOOTH : TOOTH + (rnd() - 0.5) * 1.8) - foot(x));
     }
-    for (const fd of [...folds].reverse()) nick(0, fd.y - fd.tilt / 2, into(fd), -1);
+    traceSide(0, ph - TOOTH - foot(0), TOOTH + head(0), -1, -1, leftBow);
     paper.closePath();
     return paper;
   }
@@ -390,8 +431,8 @@
   // right) is how much the head's faults show; 0 prints clean. Kept for the
   // slip, its size, seed and wear, so the other sliders don't print it again.
   let printed = null;
-  function inkLayer(c, icons, ph, scale, seed, wear) {
-    const key = JSON.stringify([c, ph, scale, seed, wear, [...icons].map(([k, v]) => [k, !!v])]);
+  function inkLayer(c, icons, ph, scale, seed, wear, meta) {
+    const key = JSON.stringify([c, ph, scale, seed, wear, meta, [...icons].map(([k, v]) => [k, !!v])]);
     if (printed?.key === key) return printed.canvas;
     const w = Math.ceil(PW * scale);
     const h = Math.ceil(ph * scale);
@@ -400,7 +441,15 @@
     off.height = h;
     const o = off.getContext("2d");
     o.setTransform(scale, 0, 0, scale, 0, 0);
-    slip(o, c, icons, scale, wear);
+    // slight feed skew as the thermal roll pulls through the rollers (0 at clean)
+    if (wear > 0) {
+      const skewRnd = mulberry32(seed ^ 0x1b873593);
+      const deg = (skewRnd() - 0.5) * 0.24 * Math.min(1.4, wear);
+      o.translate(PW / 2, ph / 2);
+      o.rotate((deg * Math.PI) / 180);
+      o.translate(-PW / 2, -ph / 2);
+    }
+    slip(o, c, icons, scale, wear, seed, meta);
     if (wear > 0) wearPrint(o, w, h, scale, seed, wear);
     printed = { key, canvas: off };
     return off;
@@ -498,17 +547,69 @@
     const v = Math.round(255 * (1 - 1 / (1 + k)));
     return (a) => `rgba(${v}, ${v}, ${v}, ${a})`;
   };
+  // Subtle thermal stock character that sits beneath the ink: faint pressure
+  // tracks from the printer's twin feed rollers and, as the paper ages
+  // (warmth), soft foxing/handling discoloration near the outer edges.
+  function paintStockWear(ctx, ph, seed, tint) {
+    const rnd = mulberry32(seed ^ 0x5f3759df);
+    ctx.save();
+    // twin platen/feed roller guide tracks running vertically along the roll
+    const trackInset = 18 + rnd() * 5;
+    for (const tx of [trackInset, PW - trackInset]) {
+      const g = ctx.createLinearGradient(tx - 6, 0, tx + 6, 0);
+      g.addColorStop(0, "rgba(255, 255, 255, 0)");
+      g.addColorStop(0.5, `rgba(255, 255, 255, ${0.14 + tint.warmth * 0.06})`);
+      g.addColorStop(1, "rgba(255, 255, 255, 0)");
+      ctx.fillStyle = g;
+      ctx.fillRect(tx - 6, 0, 12, ph);
+    }
+    // gentle perimeter yellowing / wallet-edge handling as Paper tone rises
+    if (tint.warmth > 0.12) {
+      const k = (tint.warmth - 0.12) / 0.88;
+      const edgeA = 0.08 * k;
+      const left = ctx.createLinearGradient(0, 0, 34, 0);
+      left.addColorStop(0, `rgba(146, 114, 62, ${edgeA})`);
+      left.addColorStop(1, "rgba(146, 114, 62, 0)");
+      ctx.fillStyle = left;
+      ctx.fillRect(0, 0, 34, ph);
+      const right = ctx.createLinearGradient(PW - 34, 0, PW, 0);
+      right.addColorStop(0, "rgba(146, 114, 62, 0)");
+      right.addColorStop(1, `rgba(146, 114, 62, ${edgeA * 1.1})`);
+      ctx.fillStyle = right;
+      ctx.fillRect(PW - 34, 0, 34, ph);
+      const top = ctx.createLinearGradient(0, 0, 0, 42);
+      top.addColorStop(0, `rgba(140, 108, 58, ${edgeA * 1.15})`);
+      top.addColorStop(1, "rgba(140, 108, 58, 0)");
+      ctx.fillStyle = top;
+      ctx.fillRect(0, 0, PW, 42);
+      const bot = ctx.createLinearGradient(0, ph - 42, 0, ph);
+      bot.addColorStop(0, "rgba(140, 108, 58, 0)");
+      bot.addColorStop(1, `rgba(140, 108, 58, ${edgeA * 1.05})`);
+      ctx.fillStyle = bot;
+      ctx.fillRect(0, ph - 42, PW, 42);
+    }
+    ctx.restore();
+  }
+
   function paintLight(ctx, ph, folds, tint, deep) {
     const band = (style, y, h) => {
       ctx.fillStyle = style;
       ctx.fillRect(-4, y, PW + 8, h);
     };
     ctx.save();
+    // subtle glossy thermal coating sheen catching the top-left key light
+    const sheen = ctx.createLinearGradient(0, 0, PW * 0.9, ph * 0.55);
+    sheen.addColorStop(0, "rgba(255, 255, 255, 0)");
+    sheen.addColorStop(0.26, "rgba(255, 255, 255, 0.045)");
+    sheen.addColorStop(0.38, "rgba(255, 255, 255, 0)");
+    ctx.globalCompositeOperation = "color-dodge";
+    band(sheen, 0, ph);
+    ctx.globalCompositeOperation = "source-over";
     const key = ctx.createRadialGradient(PW * 0.22, ph * 0.1, 0, PW * 0.22, ph * 0.1, Math.hypot(PW, ph) * 0.95);
     key.addColorStop(0, SHADE(0));
     key.addColorStop(0.35, SHADE(0.008));
-    key.addColorStop(0.7, SHADE(0.03));
-    key.addColorStop(1, SHADE(0.05));
+    key.addColorStop(0.7, SHADE(0.032));
+    key.addColorStop(1, SHADE(0.056));
     band(key, 0, ph);
     const sides = ctx.createLinearGradient(0, 0, PW, 0);
     sides.addColorStop(0, SHADE(0.035));
@@ -519,16 +620,16 @@
     sides.addColorStop(1, SHADE(0.042));
     band(sides, 0, ph);
     // the top end curls up and so turns from the light; the foot less so
-    const head = ctx.createLinearGradient(0, 0, 0, 44);
-    head.addColorStop(0, SHADE(0.06));
-    head.addColorStop(0.4, SHADE(0.018));
+    const head = ctx.createLinearGradient(0, 0, 0, 46);
+    head.addColorStop(0, SHADE(0.068));
+    head.addColorStop(0.38, SHADE(0.02));
     head.addColorStop(1, SHADE(0));
-    band(head, 0, 44);
-    const foot = ctx.createLinearGradient(0, ph - 30, 0, ph);
+    band(head, 0, 46);
+    const foot = ctx.createLinearGradient(0, ph - 32, 0, ph);
     foot.addColorStop(0, SHADE(0));
-    foot.addColorStop(0.6, SHADE(0.012));
-    foot.addColorStop(1, SHADE(0.04));
-    band(foot, ph - 30, 30);
+    foot.addColorStop(0.58, SHADE(0.014));
+    foot.addColorStop(1, SHADE(0.046));
+    band(foot, ph - 32, 32);
     for (const fd of folds) paintFold(ctx, fd, tint, deep);
     ctx.restore();
   }
@@ -655,7 +756,38 @@
   // took. Run once on a scratch canvas to measure, then on the print layer.
   // What stands out does so as a receipt's print does: by size and weight
   // first, then by how dense the ink is (ink()). wear is inkLayer's.
-  function slip(ctx, c, icons, scale, wear = 0) {
+  // A Code-128 style bar pattern, seeded from the slip's date/span/cost so
+  // the bottom of the receipt closes like a real POS printout.
+  function drawBarcode(ctx, x, y, width, height, seed, code) {
+    const rnd = mulberry32(seed ^ 0x4b1d9e37);
+    const guard = [2, 1, 1, 2, 1, 3];
+    const bars = [...guard];
+    let units = guard.reduce((a, b) => a + b, 0) * 2;
+    const targetUnits = 112;
+    while (units < targetUnits - 6) {
+      const w = 1 + Math.floor(rnd() * 3.4);
+      bars.push(w);
+      units += w;
+    }
+    bars.push(...[...guard].reverse());
+    const totalUnits = bars.reduce((a, b) => a + b, 0);
+    const u = width / totalUnits;
+    ctx.fillStyle = ink(0.92);
+    let cx = x;
+    for (let i = 0; i < bars.length; i++) {
+      const bw = bars[i] * u;
+      if (i % 2 === 0) {
+        const isGuard = i < 4 || i >= bars.length - 4;
+        ctx.fillRect(cx, y, Math.max(0.85, bw), isGuard ? height + 3.5 : height);
+      }
+      cx += bw;
+    }
+    ctx.fillStyle = MUTED;
+    ctx.font = f(400, 10.2);
+    spaced(ctx, code, x + width / 2, y + height + 15, 2.2, width);
+  }
+
+  function slip(ctx, c, icons, scale, wear = 0, seed = 0, meta = {}) {
     const L = PAD, R = PW - PAD, inner = R - L;
     // a rule as a receipt printer prints one: a row of hyphens, and where it
     // closes the head and the total a second row under it, like "="
@@ -667,7 +799,7 @@
         for (let k = 0; k < n; k++) ctx.fillRect(L + pitch * (k + 0.19), y + dy, pitch * 0.62, 1);
       }
     };
-    // a label at the left and its value at the right
+    // a label at the left and its value at the right, with optional receipt dot leaders
     const row = (label, value, y, o = {}) => {
       const px = o.px || 12.2;
       ctx.font = f(o.valueWeight || o.weight || 400, px);
@@ -678,7 +810,19 @@
       ctx.font = f(o.labelWeight || o.weight || 400, px);
       ctx.fillStyle = o.labelColour || o.colour || INK_SOFT;
       ctx.textAlign = "left";
-      ctx.fillText(fit(ctx, label, inner - vw - 14), L, y);
+      const shown = fit(ctx, label, inner - vw - 14);
+      ctx.fillText(shown, L, y);
+      if (o.leader && value) {
+        const lw = ctx.measureText(shown).width;
+        const x0 = L + lw + 8;
+        const x1 = R - vw - 8;
+        if (x1 - x0 >= 18) {
+          ctx.fillStyle = ink(0.32);
+          for (let dx = x0 + ((6 - (x0 % 6)) % 6); dx <= x1; dx += 6) {
+            ctx.fillRect(dx, y - 2.2, 1.15, 1.15);
+          }
+        }
+      }
     };
     // the ink spreading a hair into the paper around bold print, more as the head wears
     const bleed = (on, strong) => {
@@ -691,7 +835,14 @@
     let y = 0;
 
     // the title (the top's torn teeth are in [0, TOOTH], so the margin is below them)
-    y += 50 + TOOTH;
+    y += 48 + TOOTH;
+    // quiet POS terminal stamp above the title
+    const slipNo = String((seed % 9000) + 1000);
+    const stamp = `MAGPIE POS · #${slipNo}`;
+    ctx.fillStyle = MUTED;
+    ctx.font = f(400, 10.4);
+    spaced(ctx, stamp, PW / 2, y - 26, 2.2, inner);
+
     ctx.fillStyle = INK_STRONG;
     sized(ctx, 800, 32, c.title, inner);
     ctx.textAlign = "center";
@@ -700,10 +851,10 @@
     bleed(false);
 
     // the day, and when this was drawn
-    y += 30;
+    y += 28;
     c.head.forEach((h, i) => {
       if (i) y += 21;
-      row(h.label, h.value, y, { px: 12.8, labelColour: MUTED, valueColour: INK });
+      row(h.label, h.value, y, { px: 12.6, labelColour: MUTED, valueColour: INK });
     });
     y += 15;
     rule(y, true);
@@ -711,7 +862,7 @@
     // the day's cost
     y += 28;
     ctx.fillStyle = MUTED;
-    ctx.font = f(400, 12.5);
+    ctx.font = f(400, 12.2);
     spaced(ctx, c.totalLabel, PW / 2, y, 3.0, inner);
     y += 58;
     ctx.fillStyle = INK_STRONG;
@@ -727,14 +878,14 @@
     y += 26;
     c.stats.forEach((s, i) => {
       if (i) y += 21;
-      row(s.label, s.value, y, { px: 13.2, labelColour: INK_SOFT, valueColour: INK_STRONG, valueWeight: 700 });
+      row(s.label, s.value, y, { px: 13.0, labelColour: INK_SOFT, valueColour: INK_STRONG, valueWeight: 700, leader: true });
     });
     y += 15;
     rule(y);
 
     // each agent and its models, by cost
     y += 25;
-    row(c.agentHead[0], c.agentHead[1], y, { px: 12, colour: MUTED });
+    row(c.agentHead[0], c.agentHead[1], y, { px: 11.8, colour: MUTED });
     if (c.empty) {
       y += 27;
       ctx.font = f(400, 13.2);
@@ -745,7 +896,7 @@
     for (const a of c.agents) {
       y += 27;
       drawIcon(ctx, icons.get(a.icon), L, y - 15, 18, scale, 0.96);
-      ctx.font = f(700, 15.2);
+      ctx.font = f(700, 15.0);
       ctx.fillStyle = INK_STRONG;
       bleed(true, false);
       ctx.textAlign = "right";
@@ -756,20 +907,29 @@
       bleed(false);
       y += 1;
       for (const m of a.models) {
-        y += 25;
+        y += 24;
         drawIcon(ctx, icons.get(m.icon), L + 26, y - 10.5, 12, scale, 0.8);
-        ctx.font = f(400, 13);
+        ctx.font = f(400, 12.8);
         ctx.fillStyle = INK;
         ctx.textAlign = "right";
         ctx.fillText(m.value, R, y);
         const mw = ctx.measureText(m.value).width;
         ctx.fillStyle = INK_SOFT;
         ctx.textAlign = "left";
-        ctx.fillText(fit(ctx, m.name, inner - 44 - mw - 14), L + 44, y);
+        const mName = fit(ctx, m.name, inner - 44 - mw - 14);
+        ctx.fillText(mName, L + 44, y);
+        const lx0 = L + 44 + ctx.measureText(mName).width + 8;
+        const lx1 = R - mw - 8;
+        if (lx1 - lx0 >= 16) {
+          ctx.fillStyle = ink(0.28);
+          for (let dx = lx0 + ((6 - (lx0 % 6)) % 6); dx <= lx1; dx += 6) {
+            ctx.fillRect(dx, y - 2.1, 1.05, 1.05);
+          }
+        }
       }
       if (a.more) {
-        y += 22;
-        ctx.font = f(400, 11.8);
+        y += 21;
+        ctx.font = f(400, 11.6);
         ctx.fillStyle = MUTED;
         ctx.textAlign = "left";
         ctx.fillText(a.more, L + 44, y);
@@ -777,8 +937,8 @@
       y += 4;
     }
     if (c.moreAgents) {
-      y += 22;
-      ctx.font = f(400, 11.8);
+      y += 21;
+      ctx.font = f(400, 11.6);
       ctx.fillStyle = MUTED;
       ctx.textAlign = "left";
       ctx.fillText(c.moreAgents, L + 26, y);
@@ -791,17 +951,29 @@
     c.tokens.forEach((s, i) => {
       if (i) y += 21;
       row(s.label, s.value, y, {
-        px: 13.2,
+        px: 13.0,
         labelColour: i === 0 ? INK_STRONG : INK_SOFT,
         valueColour: i === 0 ? INK_STRONG : INK,
         weight: i === 0 ? 700 : 400,
+        leader: i > 0,
       });
     });
     if (c.note) {
       y += 21;
-      row(c.note, "", y, { colour: MUTED, px: 11.6 });
+      row(c.note, "", y, { colour: MUTED, px: 11.4 });
     }
-    return Math.ceil(y + 24);
+
+    // thermal receipt barcode footer (quiet serial code derived from the slip's date & seed)
+    y += 18;
+    rule(y);
+    y += 18;
+    const rawDate = String(meta.date || "00000000").replace(/-/g, "");
+    const check = ((seed >>> 0) % 900000 + 100000).toString();
+    const code = `${rawDate}-${slipNo}-${check}`;
+    drawBarcode(ctx, L + 34, y, inner - 68, 30, seed, code);
+    y += 50;
+
+    return Math.ceil(y + 18);
   }
 
   async function draw() {
@@ -820,7 +992,9 @@
     const scale = Math.max(2, Math.min(3, Math.ceil(window.devicePixelRatio || 1)));
 
     // measure, then draw (with room for the torn teeth at both ends)
-    const ph = slip(document.createElement("canvas").getContext("2d"), c, new Map(), 1) + TOOTH * 2;
+    const seed = seedOf(`${day.date || ""}|${state.span}|${day.from || ""}`);
+    const slipMeta = { date: day.date || "", span: state.span };
+    const ph = slip(document.createElement("canvas").getContext("2d"), c, new Map(), 1, 0, seed, slipMeta) + TOOTH * 2;
     const none = bg.bg === "none";
     const side = none ? 0 : bg.pad;
     const W = PW + side * 2;
@@ -836,29 +1010,37 @@
     B.paint(ctx, W, H, scale, bg, img);
 
     // the slip: for the same day, the same paper, tear, folds and print
-    const seed = seedOf(`${day.date || ""}|${state.span}|${day.from || ""}`);
     const folds = state.opts.creases ? foldsOf(ph, seed) : [];
     const deep = state.opts.depth / 50;
     const tint = paperTint(state.opts.tone);
     const paper = receiptPath(ph, seed, folds, deep);
     ctx.save();
-    ctx.translate(side, side);
+    // slight casual resting angle on a backdrop (never rotated when transparent/none,
+    // and only when the backdrop padding has room so corners never clip)
+    const maxCornerDrop = (PW / 2) * Math.sin((0.9 * Math.PI) / 180) + (ph / 2) * (1 - Math.cos((0.9 * Math.PI) / 180));
+    const canTilt = !none && side >= Math.max(36, maxCornerDrop + 12);
+    const restAngle = canTilt ? ((mulberry32(seed ^ 0x94d049bb)() - 0.5) * 1.15 * Math.PI) / 180 : 0;
+    ctx.translate(W / 2, H / 2);
+    if (restAngle) ctx.rotate(restAngle);
+    ctx.translate(-PW / 2, -ph / 2);
     if (!none) {
-      // its shadow on the backdrop: the room's soft light, nearer in, and
-      // where it touches. A shadow's blur and offset are the bitmap's
-      // pixels, not the drawing's, so they are scaled here.
-      const shadow = (colour, blur, dy) => {
+      // its shadow on the backdrop: the room's soft light (offset subtly down-right
+      // to match the top-left key light), nearer in, and where it touches.
+      // A shadow's blur and offset are the bitmap's pixels, not the drawing's,
+      // so they are scaled here.
+      const shadow = (colour, blur, dx, dy) => {
         ctx.save();
         ctx.shadowColor = colour;
         ctx.shadowBlur = blur * scale;
+        ctx.shadowOffsetX = dx * scale;
         ctx.shadowOffsetY = dy * scale;
         ctx.fillStyle = tint.base;
         ctx.fill(paper);
         ctx.restore();
       };
-      shadow(B.meta(bg.bg).shadow, 17, 7.5);
-      shadow("rgba(22, 16, 8, 0.14)", 3.2, 1.3);
-      shadow("rgba(22, 16, 8, 0.2)", 0.7, 0.35);
+      shadow(B.meta(bg.bg).shadow, 22, 2.4, 9.5);
+      shadow("rgba(22, 16, 8, 0.16)", 4.2, 0.9, 1.8);
+      shadow("rgba(22, 16, 8, 0.22)", 0.85, 0.2, 0.45);
     }
     ctx.save();
     ctx.clip(paper);
@@ -866,24 +1048,31 @@
     ctx.fillStyle = tint.base;
     ctx.fillRect(-4, 0, PW + 8, ph);
     ctx.drawImage(paperFormation(ph, seed), 0, 0, PW, Math.ceil(ph));
+    paintStockWear(ctx, ph, seed, tint);
     paintTooth(ctx, ph, scale, 1);
     paintSpecks(ctx, ph, seed);
     // the print, taken into the coating; on an old slip it has faded a little
     ctx.globalCompositeOperation = "multiply";
-    ctx.globalAlpha = 1 - tint.warmth * 0.1;
-    ctx.drawImage(inkLayer(c, icons, ph, scale, seed, state.opts.distort / 50), 0, 0, PW, ph);
+    ctx.globalAlpha = 1 - tint.warmth * 0.14;
+    ctx.drawImage(inkLayer(c, icons, ph, scale, seed, state.opts.distort / 50, slipMeta), 0, 0, PW, ph);
     ctx.globalAlpha = 1;
     ctx.globalCompositeOperation = "source-over";
     // the coating's tooth shows in the print too
     paintTooth(ctx, ph, scale, 0.4);
     paintLight(ctx, ph, folds, tint, deep);
-    // the paper's cut edge, turned a little from the light
-    ctx.strokeStyle = SHADE(0.06);
-    ctx.lineWidth = 1.2;
+    // a faint sunlit rim on the top-left edge and cut shade around the silhouette
+    ctx.save();
+    ctx.translate(-0.7, -0.7);
+    ctx.strokeStyle = "rgba(255, 255, 255, 0.42)";
+    ctx.lineWidth = 1.0;
+    ctx.stroke(paper);
+    ctx.restore();
+    ctx.strokeStyle = SHADE(0.065);
+    ctx.lineWidth = 1.15;
     ctx.stroke(paper);
     ctx.restore();
     // and a hairline outside it, so a light backdrop still parts from the slip
-    ctx.strokeStyle = "rgba(60, 56, 50, 0.12)";
+    ctx.strokeStyle = "rgba(60, 56, 50, 0.13)";
     ctx.lineWidth = 0.6;
     ctx.stroke(paper);
     ctx.restore();

@@ -8,7 +8,31 @@
   const theme = await magpie.ready;
   let lang = theme.lang;
   const zone = (() => { try { return Intl.DateTimeFormat().resolvedOptions().timeZone || ""; } catch { return ""; } })();
-  const state = { date: "", span: "day", day: null, icons: new Map(), loading: 0, drawn: 0, bg: B.norm(null) };
+  const state = { date: "", span: "day", day: null, icons: new Map(), loading: 0, drawn: 0, bg: B.norm(null), opts: { creases: true, tone: 25 } };
+  const normOpts = (o) => {
+    const src = o && typeof o === "object" ? o : {};
+    const creases = typeof src.creases === "boolean" ? src.creases : true;
+    const toneNum = Math.round(Number(src.tone));
+    const tone = Number.isFinite(toneNum) ? Math.min(100, Math.max(0, toneNum)) : 25;
+    return { creases, tone };
+  };
+  const paperTint = (tone) => {
+    // tone: 0 (cool crisp white) -> 100 (warm aged yellow-ivory)
+    const t = Math.min(1, Math.max(0, Number(tone ?? 25) / 100));
+    const mix = (a, b) => Math.round(a + (b - a) * t);
+    const hex = (r, g, b) => `#${[r, g, b].map((v) => v.toString(16).padStart(2, "0")).join("")}`;
+    return {
+      base: hex(mix(251, 244), mix(251, 236), mix(252, 214)),
+      stops: [
+        hex(mix(254, 249), mix(254, 243), mix(255, 224)),
+        hex(mix(251, 245), mix(251, 237), mix(252, 215)),
+        hex(mix(248, 240), mix(248, 231), mix(249, 206)),
+        hex(mix(244, 235), mix(244, 224), mix(246, 196)),
+      ],
+      rgb: [mix(251, 244), mix(251, 236), mix(252, 214)],
+      warmth: t,
+    };
+  };
 
   // ---- words ----
   function words() {
@@ -25,13 +49,13 @@
   }
 
   // ---- the receipt's look: fixed, as a printed thermal slip is, in either theme ----
-  const INK_STRONG = "#19181a";   // dense thermal ink: title, hero total, agent totals, key metrics
-  const INK = "#2e2b2e";          // primary receipt ink: values, model costs, header values
-  const INK_SOFT = "#56514a";     // secondary ink: row labels, model names, footer prose
-  const MUTED = "#7f7970";        // faded ink: tagline, disclaimers, table head, metadata labels
-  const PAPER = "#f5f0e4";        // warm uncoated thermal paper base
-  const DASH = "#9a9386";         // perforated / dotted thermal rule
-  const MONO = '"Day Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, "PingFang SC", "Hiragino Sans", "Microsoft YaHei", "Noto Sans CJK SC", monospace';
+  const INK_STRONG = "#171719";   // dense thermal ink: title, hero total, agent totals, key metrics
+  const INK = "#2c2b2e";          // primary receipt ink: values, model costs, header values
+  const INK_SOFT = "#555351";     // secondary ink: row labels, model names, footer prose
+  const MUTED = "#817e79";        // faded ink: tagline, disclaimers, table head, metadata labels
+  const PAPER = "#faf9f6";        // crisp off-white thermal paper base (very light, barely warm)
+  const DASH = "#9d9a94";         // perforated / dotted thermal rule
+  const MONO = '"Day Mono", "SF Mono", "Courier New", ui-monospace, SFMono-Regular, Menlo, Consolas, "PingFang SC", "Hiragino Sans", "Microsoft YaHei", "Noto Sans CJK SC", monospace';
 
   // JetBrains Mono from fonts.js's bytes: no fetch, which the frame can't make
   const fonts = (async () => {
@@ -85,6 +109,7 @@
     const w = ic.img.naturalWidth * ratio, h = ic.img.naturalHeight * ratio;
     o.drawImage(ic.img, (px - w) / 2, (px - h) / 2, w, h);
     let clear = ic.mono;
+    const paperRgb = paperTint(state.opts.tone).rgb;
     if (!clear) {
       try {
         const d = o.getImageData(0, 0, px, px);
@@ -114,7 +139,7 @@
         const tile = solid >= px * px * 0.8 || (x1 >= 0 && solid >= box * 0.75 && box >= px * px * 0.4);
         clear = !ground && !tile;
         if (!clear) {
-          const ink = [0x26, 0x24, 0x27], paper = [0xf6, 0xf2, 0xe8];
+          const ink = [0x24, 0x23, 0x26], paper = paperRgb;
           let tone = null;
           if (!ground) {
             tones.sort((a, b) => a - b);
@@ -172,7 +197,7 @@
     return h >>> 0;
   }
 
-  // Reusable tile of fine uncoated thermal-paper fibre, mottling, & grain.
+  // Reusable tile of fine uncoated thermal-paper fibre, mottling, & grain (clean off-white stock).
   let grainTile = null;
   let grainScale = 0;
   function getPaperGrain(scale) {
@@ -185,31 +210,30 @@
     const img = g.createImageData(px, px);
     const d = img.data;
     const rnd = mulberry32(0x51a7e91d);
-    // Fine matte pulp grain: visible enough at screen scale without turning noisy at 100%
+    // Fine matte pulp grain: crisp neutral-cool / barely warm off-white stock
     for (let i = 0; i < d.length; i += 4) {
       const n = (rnd() + rnd() - 1); // triangular distribution centred at 0
       if (n > 0) {
-        d[i] = 255; d[i + 1] = 252; d[i + 2] = 244;
-        d[i + 3] = Math.round(n * 34);
+        d[i] = 255; d[i + 1] = 255; d[i + 2] = 253;
+        d[i + 3] = Math.round(n * 30);
       } else {
-        d[i] = 92; d[i + 1] = 79; d[i + 2] = 60;
-        d[i + 3] = Math.round(-n * 36);
+        d[i] = 112; d[i + 1] = 109; d[i + 2] = 104;
+        d[i + 3] = Math.round(-n * 28);
       }
     }
     g.putImageData(img, 0, 0);
 
     g.scale(px / size, px / size);
-    // Low-frequency organic pulp mottling (soft cloudy density patches)
-    for (let i = 0; i < 28; i++) {
+    // Low-frequency organic pulp mottling (very pale neutral paper clouds)
+    for (let i = 0; i < 24; i++) {
       const cx = rnd() * size;
       const cy = rnd() * size;
       const r = 18 + rnd() * 34;
-      const warm = i % 2 === 0;
+      const shade = i % 2 === 0;
       const mg = g.createRadialGradient(cx, cy, 0, cx, cy, r);
-      mg.addColorStop(0, warm ? "rgba(138, 120, 92, 0.045)" : "rgba(255, 253, 246, 0.065)");
-      mg.addColorStop(1, "rgba(138, 120, 92, 0)");
+      mg.addColorStop(0, shade ? "rgba(148, 144, 138, 0.032)" : "rgba(255, 255, 254, 0.055)");
+      mg.addColorStop(1, "rgba(148, 144, 138, 0)");
       g.fillStyle = mg;
-      // Draw wrapped across tile borders for seamless tiling
       for (const ox of [-size, 0, size]) {
         for (const oy of [-size, 0, size]) {
           if (cx + ox + r < 0 || cx + ox - r > size || cy + oy + r < 0 || cy + oy - r > size) continue;
@@ -219,31 +243,31 @@
         }
       }
     }
-    // Delicate cellulose fibres (curved & straight) + faint organic paper specks
+    // Delicate cellulose fibres & faint specks
     g.lineCap = "round";
-    for (let i = 0; i < 110; i++) {
+    for (let i = 0; i < 95; i++) {
       const x = rnd() * size;
       const y = rnd() * size;
-      const len = 3 + rnd() * 9;
+      const len = 3 + rnd() * 8.5;
       const ang = rnd() * Math.PI * 2;
-      const bend = (rnd() - 0.5) * 2.5;
+      const bend = (rnd() - 0.5) * 2.2;
       const ex = x + Math.cos(ang) * len;
       const ey = y + Math.sin(ang) * len;
       const mx = (x + ex) / 2 - Math.sin(ang) * bend;
       const my = (y + ey) / 2 + Math.cos(ang) * bend;
-      g.strokeStyle = i % 3 === 0 ? "rgba(255, 253, 248, 0.30)" : "rgba(112, 96, 74, 0.11)";
-      g.lineWidth = 0.45 + rnd() * 0.5;
+      g.strokeStyle = i % 3 === 0 ? "rgba(255, 255, 254, 0.28)" : "rgba(128, 124, 118, 0.08)";
+      g.lineWidth = 0.42 + rnd() * 0.45;
       g.beginPath();
       g.moveTo(x, y);
       g.quadraticCurveTo(mx, my, ex, ey);
       g.stroke();
     }
-    for (let i = 0; i < 34; i++) {
+    for (let i = 0; i < 24; i++) {
       const x = rnd() * size;
       const y = rnd() * size;
-      g.fillStyle = i % 4 === 0 ? "rgba(74, 62, 46, 0.16)" : "rgba(104, 88, 66, 0.12)";
+      g.fillStyle = i % 4 === 0 ? "rgba(92, 88, 84, 0.12)" : "rgba(120, 116, 110, 0.085)";
       g.beginPath();
-      g.arc(x, y, 0.35 + rnd() * 0.6, 0, Math.PI * 2);
+      g.arc(x, y, 0.3 + rnd() * 0.5, 0, Math.PI * 2);
       g.fill();
     }
     grainTile = cv;
@@ -251,26 +275,28 @@
     return cv;
   }
 
-  // Build the receipt paper silhouette: organic cutter top edge + natural torn teeth at the foot.
+  // Build the receipt paper silhouette: organic torn serrated teeth on BOTH top and bottom edges.
   function receiptPath(ph, seed) {
     const rnd = mulberry32(seed ^ 0x9e3779b9);
     const paper = new Path2D();
-    // Top edge: subtle thermal-printer tear-bar micro-irregularity
-    paper.moveTo(0, 0.9);
-    const topSteps = 28;
-    for (let i = 1; i <= topSteps; i++) {
-      const x = (PW * i) / topSteps;
-      const jitter = i === topSteps ? 0.8 : (rnd() - 0.5) * 1.1;
-      paper.lineTo(x, 0.8 + jitter);
+    const teethTop = Math.round(PW / (TOOTH * 1.9));
+    const twTop = PW / teethTop;
+    paper.moveTo(0, TOOTH);
+    for (let i = 0; i < teethTop; i++) {
+      const peakX = i * twTop + twTop * (0.38 + rnd() * 0.24);
+      const peakY = rnd() * 1.6;
+      const valleyY = TOOTH + (rnd() - 0.5) * 1.4;
+      paper.lineTo(peakX, peakY);
+      paper.lineTo((i + 1) * twTop, i === teethTop - 1 ? TOOTH : valleyY);
     }
     paper.lineTo(PW, ph - TOOTH);
     // Bottom torn serrated edge with natural tooth spacing/depth jitter
     const teeth = Math.round(PW / (TOOTH * 1.9));
     const tw = PW / teeth;
     for (let i = teeth - 1; i >= 0; i--) {
-      const peakX = i * tw + tw * (0.40 + rnd() * 0.20);
-      const peakY = ph - rnd() * 1.5;
-      const valleyY = ph - TOOTH + (rnd() - 0.5) * 1.3;
+      const peakX = i * tw + tw * (0.38 + rnd() * 0.24);
+      const peakY = ph - rnd() * 1.6;
+      const valleyY = ph - TOOTH + (rnd() - 0.5) * 1.4;
       paper.lineTo(peakX, peakY);
       paper.lineTo(i * tw, i === 0 ? ph - TOOTH : valleyY);
     }
@@ -278,26 +304,28 @@
     return paper;
   }
 
-  // Paint the uncoated warm thermal-paper base & pulp fibre texture before ink is printed.
-  function paintPaperSurface(ctx, ph, scale, seed) {
+  // Paint the crisp, controllable off-white -> warm-ivory thermal-paper base & pulp fibre texture.
+  function paintPaperSurface(ctx, ph, scale, seed, tone) {
     const rnd = mulberry32(seed ^ 0x243f6a88);
+    const tint = paperTint(tone);
 
-    // 1. Warm thermal paper base with subtle vertical tonal ageing (brighter top, warmer foot)
-    const baseGrad = ctx.createLinearGradient(0, 0, PW * 0.14, ph);
-    baseGrad.addColorStop(0, "#faf6ee");
-    baseGrad.addColorStop(0.24, "#f6f1e6");
-    baseGrad.addColorStop(0.72, "#f1ebe0");
-    baseGrad.addColorStop(1, "#ebe3d4");
+    // 1. Clean thermal stock driven by the Paper tone slider (white -> warm yellow)
+    const baseGrad = ctx.createLinearGradient(0, 0, PW * 0.12, ph);
+    baseGrad.addColorStop(0, tint.stops[0]);
+    baseGrad.addColorStop(0.28, tint.stops[1]);
+    baseGrad.addColorStop(0.74, tint.stops[2]);
+    baseGrad.addColorStop(1, tint.stops[3]);
     ctx.fillStyle = baseGrad;
     ctx.fillRect(0, 0, PW, ph);
 
-    // 2. Subtle thermal-paper edge warmth (outer edges age slightly warmer on the roll)
-    const edgeWarmth = ctx.createLinearGradient(0, 0, PW, 0);
-    edgeWarmth.addColorStop(0, "rgba(130, 112, 84, 0.08)");
-    edgeWarmth.addColorStop(0.08, "rgba(130, 112, 84, 0)");
-    edgeWarmth.addColorStop(0.92, "rgba(130, 112, 84, 0)");
-    edgeWarmth.addColorStop(1, "rgba(122, 104, 78, 0.09)");
-    ctx.fillStyle = edgeWarmth;
+    // 2. Subtle edge tone (slightly warmer as paper tone increases)
+    const edgeWarmth = 0.045 + tint.warmth * 0.045;
+    const edgeTone = ctx.createLinearGradient(0, 0, PW, 0);
+    edgeTone.addColorStop(0, `rgba(130, 122, 108, ${edgeWarmth})`);
+    edgeTone.addColorStop(0.07, "rgba(130, 122, 108, 0)");
+    edgeTone.addColorStop(0.93, "rgba(130, 122, 108, 0)");
+    edgeTone.addColorStop(1, `rgba(124, 116, 102, ${edgeWarmth + 0.01})`);
+    ctx.fillStyle = edgeTone;
     ctx.fillRect(0, 0, PW, ph);
 
     // 3. Tiled organic paper grain, mottling & cellulose fibres
@@ -314,16 +342,192 @@
 
     // 4. Barely perceptible horizontal roller micro-lines across the thermal stock
     ctx.save();
-    ctx.fillStyle = "rgba(104, 92, 74, 0.018)";
+    ctx.fillStyle = "rgba(115, 112, 108, 0.015)";
     for (let y = 3; y < ph; y += 4.5) {
       if (rnd() > 0.45) ctx.fillRect(0, y, PW, 0.7);
     }
     ctx.restore();
   }
 
-  // Post-pass over BOTH paper and printed ink so lighting, gentle paper creases, curl
-  // shading, and thermal-head grain physically unify the ink with the paper stock.
-  function paintThermalOverprint(ctx, ph, scale, seed) {
+  // Render the printed ink layer onto an offscreen canvas and apply realistic thermal-printer
+  // artifacts: subtle dot-matrix quantization, micro horizontal/vertical heat-element jitter,
+  // random dropped thermal dots (missing pixels), faint dead/weak thermal-head columns, and
+  // slight ink-bleed variation.
+  function renderThermalInkLayer(c, icons, ph, scale, seed) {
+    const w = Math.ceil(PW * scale);
+    const h = Math.ceil(ph * scale);
+    const off = document.createElement("canvas");
+    off.width = w;
+    off.height = h;
+    const o = off.getContext("2d");
+    o.setTransform(scale, 0, 0, scale, 0, 0);
+    slip(o, c, icons, scale);
+
+    // Pixel-level thermal printhead simulation (only runs on non-transparent ink pixels)
+    const img = o.getImageData(0, 0, w, h);
+    const src = new Uint8ClampedArray(img.data);
+    const dst = img.data;
+    const rnd = mulberry32(seed ^ 0x6c8e9cf5);
+
+    // Thermal dot cell size in backing pixels (~0.85 CSS px -> authentic ~180-203 dpi POS feel)
+    const dot = Math.max(1, Math.round(scale * 0.8));
+    const cols = Math.ceil(w / dot);
+    const rows = Math.ceil(h / dot);
+
+    // 1. Per-column thermal heating element sensitivity (a couple of slightly weaker nozzles)
+    const colGain = new Float32Array(cols);
+    for (let cx = 0; cx < cols; cx++) {
+      let g = 0.94 + rnd() * 0.10;
+      if (rnd() < 0.018) g *= 0.62 + rnd() * 0.22; // noticeably weaker nozzle column
+      else if (rnd() < 0.004) g *= 0.35 + rnd() * 0.18; // rare faint thermal streak
+      colGain[cx] = g;
+    }
+
+    // 2. Per-row stepper-motor feed micro-jitter & subtle horizontal density wave
+    const rowShift = new Int8Array(rows);
+    const rowGain = new Float32Array(rows);
+    for (let ry = 0; ry < rows; ry++) {
+      // Occasional tiny 1-pixel horizontal micro-wobble (mimics receipt roller slippage)
+      const r = rnd();
+      rowShift[ry] = r < 0.07 ? -1 : r > 0.93 ? 1 : 0;
+      rowGain[ry] = 0.94 + rnd() * 0.11;
+    }
+
+    // Fast deterministic spatial hash for thermal dot-cell dropout & edge roughness
+    const hash2 = (x, y) => {
+      let n = (Math.imul(x, 374761393) + Math.imul(y, 668265263) + seed) | 0;
+      n = Math.imul(n ^ (n >>> 13), 1274126177);
+      return ((n ^ (n >>> 16)) >>> 0) / 4294967296;
+    };
+
+    for (let y = 0; y < h; y++) {
+      const ry = Math.floor(y / dot);
+      const shiftX = rowShift[ry];
+      const rGain = rowGain[ry];
+      const rowOff = y * w;
+      for (let x = 0; x < w; x++) {
+        const sx = x + shiftX;
+        if (sx < 0 || sx >= w) continue;
+        const si = (rowOff + sx) * 4;
+        const a = src[si + 3];
+        if (a === 0) continue;
+
+        const di = (rowOff + x) * 4;
+        const cx = Math.floor(x / dot);
+        const hCell = hash2(cx, ry);
+        const hFine = hash2(x, y);
+
+        // Edge pixels get crisp thermal-dot bite / micro-speckling; interior pixels stay readable
+        // with occasional tiny dropped thermal dots (missing 1-dot pinholes).
+        let alpha = a;
+        const isEdge = a < 215;
+
+        if (isEdge) {
+          // Slight thermal edge roughening: snap soft anti-aliased fringe unevenly
+          if (hCell < 0.24 && a < 125) {
+            alpha = Math.round(a * 0.28);
+          } else if (hCell > 0.78 && a > 90) {
+            alpha = Math.min(255, Math.round(a * 1.18));
+          } else {
+            alpha = Math.round(a * (0.78 + hFine * 0.34));
+          }
+        } else {
+          // Solid ink body: rare micro thermal dot dropout (1-2% of cells) & subtle ink density grain
+          if (hCell < 0.022) {
+            alpha = Math.round(a * (0.18 + hFine * 0.26));
+          } else if (hCell < 0.075) {
+            alpha = Math.round(a * (0.68 + hFine * 0.18));
+          } else {
+            alpha = Math.round(a * (0.88 + hFine * 0.16));
+          }
+        }
+
+        // Apply printhead column & stepper row density variation
+        const density = colGain[cx] * rGain;
+        alpha = Math.max(0, Math.min(255, Math.round(alpha * density)));
+
+        // Subtle warm-charcoal ink density shift when a thermal dot is slightly under-heated
+        const underHeated = density < 0.85 ? (0.85 - density) * 45 : 0;
+        dst[di] = Math.min(255, src[si] + underHeated);
+        dst[di + 1] = Math.min(255, src[si + 1] + underHeated);
+        dst[di + 2] = Math.min(255, src[si + 2] + underHeated * 0.92);
+        dst[di + 3] = alpha;
+      }
+    }
+
+    o.putImageData(img, 0, 0);
+    return off;
+  }
+
+  // Paint one horizontal/slightly-angled paper fold:
+  // - valley ("in"): recessed inward crease (shadow on upper slope, lit ridge on lower slope)
+  // - ridge ("out"): raised outward-protruding fold (bright crest facing top-left light,
+  //   soft cast shadow below the protruding fold so long strips feel accordion-folded naturally)
+  function paintCrease(ctx, ph, cr) {
+    ctx.save();
+    ctx.translate(PW / 2, cr.y);
+    ctx.rotate(Math.atan2(cr.tilt, PW));
+    const b = cr.band;
+    const s = cr.strength;
+
+    if (cr.type === "out") {
+      // Raised / convex (upward-protruding) fold:
+      // 1) Upper plane tilts toward top-left light -> bright highlight leading up to the sharp apex
+      ctx.globalCompositeOperation = "screen";
+      const upLit = ctx.createLinearGradient(0, -b * 1.15, 0, 2);
+      upLit.addColorStop(0, "rgba(255, 255, 253, 0)");
+      upLit.addColorStop(0.58, `rgba(255, 255, 253, ${0.14 * s})`);
+      upLit.addColorStop(0.92, `rgba(255, 255, 254, ${0.34 * s})`);
+      upLit.addColorStop(1, "rgba(255, 255, 254, 0)");
+      ctx.fillStyle = upLit;
+      ctx.fillRect(-PW * 0.7, -b * 1.15, PW * 1.4, b * 1.15 + 2);
+
+      // 2) Crisp micro-highlight right on the folded apex ridge
+      const crest = ctx.createLinearGradient(0, -3.5, 0, 3.5);
+      crest.addColorStop(0, "rgba(255, 255, 255, 0)");
+      crest.addColorStop(0.45, `rgba(255, 255, 255, ${0.38 * s})`);
+      crest.addColorStop(1, "rgba(255, 255, 255, 0)");
+      ctx.fillStyle = crest;
+      ctx.fillRect(-PW * 0.7, -3.5, PW * 1.4, 7);
+
+      // 3) Lower plane slopes away from light + soft cast shadow underneath the convex fold
+      ctx.globalCompositeOperation = "multiply";
+      const downShade = ctx.createLinearGradient(0, -1, 0, b * 1.35);
+      downShade.addColorStop(0, "rgba(255, 255, 255, 0)");
+      downShade.addColorStop(0.08, `rgba(182, 178, 172, ${0.34 * s})`);
+      downShade.addColorStop(0.32, `rgba(202, 198, 192, ${0.22 * s})`);
+      downShade.addColorStop(0.72, `rgba(222, 219, 214, ${0.08 * s})`);
+      downShade.addColorStop(1, "rgba(255, 255, 255, 0)");
+      ctx.fillStyle = downShade;
+      ctx.fillRect(-PW * 0.7, -1, PW * 1.4, b * 1.35 + 1);
+    } else {
+      // Recessed / concave (inward valley) fold:
+      // 1) Upper slope dips away from light into the crease valley
+      ctx.globalCompositeOperation = "multiply";
+      const sg = ctx.createLinearGradient(0, -b, 0, b * 0.16);
+      sg.addColorStop(0, "rgba(255, 255, 255, 0)");
+      sg.addColorStop(0.66, `rgba(210, 206, 200, ${0.20 * s})`);
+      sg.addColorStop(0.92, `rgba(190, 185, 178, ${0.30 * s})`);
+      sg.addColorStop(1, "rgba(255, 255, 255, 0)");
+      ctx.fillStyle = sg;
+      ctx.fillRect(-PW * 0.7, -b, PW * 1.4, b * 1.16);
+
+      // 2) Lower slope rises back up and catches the light
+      ctx.globalCompositeOperation = "screen";
+      const hg = ctx.createLinearGradient(0, -2, 0, b * 0.95);
+      hg.addColorStop(0, "rgba(255, 255, 253, 0)");
+      hg.addColorStop(0.15, `rgba(255, 255, 253, ${0.26 * s})`);
+      hg.addColorStop(0.56, `rgba(255, 255, 253, ${0.09 * s})`);
+      hg.addColorStop(1, "rgba(255, 255, 253, 0)");
+      ctx.fillStyle = hg;
+      ctx.fillRect(-PW * 0.7, -2, PW * 1.4, b);
+    }
+    ctx.restore();
+  }
+
+  // Post-pass over BOTH paper and printed ink so lighting, alternating valley/ridge paper
+  // creases, curl shading, and thermal-head grain physically unify the ink with the stock.
+  function paintThermalOverprint(ctx, ph, scale, seed, showCreases) {
     const rnd = mulberry32(seed ^ 0x85ebca6b);
     ctx.save();
 
@@ -333,7 +537,7 @@
     if (pat) {
       const m = new DOMMatrix().translateSelf(53, 71).scaleSelf(220 / tile.width, 220 / tile.height);
       pat.setTransform(m);
-      ctx.globalAlpha = 0.48;
+      ctx.globalAlpha = 0.44;
       ctx.fillStyle = pat;
       ctx.fillRect(0, 0, PW, ph);
     }
@@ -342,89 +546,73 @@
     ctx.globalAlpha = 1;
     for (let i = 0; i < 8; i++) {
       const sx = PAD * 0.4 + rnd() * (PW - PAD * 0.8);
-      const sw = 8 + rnd() * 24;
+      const sw = 7 + rnd() * 20;
       const g = ctx.createLinearGradient(sx, 0, sx + sw, 0);
-      g.addColorStop(0, "rgba(245, 240, 228, 0)");
-      g.addColorStop(0.5, "rgba(245, 240, 228, 0.08)");
-      g.addColorStop(1, "rgba(245, 240, 228, 0)");
+      g.addColorStop(0, "rgba(250, 249, 246, 0)");
+      g.addColorStop(0.5, "rgba(250, 249, 246, 0.08)");
+      g.addColorStop(1, "rgba(250, 249, 246, 0)");
       ctx.fillStyle = g;
       ctx.fillRect(sx, 0, sw, ph);
     }
 
-    // 3. Natural cross-roll curvature lighting (casts over ink & paper together)
+    // 3. Natural cross-roll curvature lighting (neutral soft shading across width)
     ctx.globalCompositeOperation = "multiply";
     const rollShade = ctx.createLinearGradient(0, 0, PW, 0);
-    rollShade.addColorStop(0, "rgba(218, 208, 192, 0.34)");
-    rollShade.addColorStop(0.05, "rgba(240, 234, 224, 0.10)");
+    rollShade.addColorStop(0, "rgba(220, 218, 214, 0.30)");
+    rollShade.addColorStop(0.05, "rgba(242, 240, 238, 0.09)");
     rollShade.addColorStop(0.32, "rgba(255, 255, 255, 0)");
     rollShade.addColorStop(0.76, "rgba(255, 255, 255, 0)");
-    rollShade.addColorStop(0.95, "rgba(232, 222, 206, 0.14)");
-    rollShade.addColorStop(1, "rgba(206, 195, 178, 0.38)");
+    rollShade.addColorStop(0.95, "rgba(234, 232, 228, 0.12)");
+    rollShade.addColorStop(1, "rgba(212, 209, 204, 0.34)");
     ctx.fillStyle = rollShade;
     ctx.fillRect(0, 0, PW, ph);
 
-    // 4. Two gentle physical paper undulations / pocket-fold creases (shadow valley + light ridge)
-    const creases = [
-      { y: ph * (0.29 + rnd() * 0.05), tilt: (rnd() - 0.5) * 18, band: 34, strength: 1.0 },
-      { y: ph * (0.67 + rnd() * 0.05), tilt: (rnd() - 0.5) * 16, band: 38, strength: 0.9 },
-    ];
-    for (const cr of creases) {
-      ctx.save();
-      ctx.translate(PW / 2, cr.y);
-      ctx.rotate(Math.atan2(cr.tilt, PW));
-      // Shadow side of fold (multiply)
-      ctx.globalCompositeOperation = "multiply";
-      const sg = ctx.createLinearGradient(0, -cr.band, 0, cr.band * 0.15);
-      sg.addColorStop(0, "rgba(255, 255, 255, 0)");
-      sg.addColorStop(0.68, `rgba(214, 202, 184, ${0.20 * cr.strength})`);
-      sg.addColorStop(0.92, `rgba(198, 185, 166, ${0.30 * cr.strength})`);
-      sg.addColorStop(1, "rgba(255, 255, 255, 0)");
-      ctx.fillStyle = sg;
-      ctx.fillRect(-PW * 0.7, -cr.band, PW * 1.4, cr.band * 1.15);
-
-      // Lit ridge of fold (soft warm highlight)
-      ctx.globalCompositeOperation = "screen";
-      const hg = ctx.createLinearGradient(0, -2, 0, cr.band * 0.95);
-      hg.addColorStop(0, "rgba(255, 253, 246, 0)");
-      hg.addColorStop(0.14, `rgba(255, 253, 246, ${0.26 * cr.strength})`);
-      hg.addColorStop(0.55, `rgba(255, 253, 246, ${0.09 * cr.strength})`);
-      hg.addColorStop(1, "rgba(255, 253, 246, 0)");
-      ctx.fillStyle = hg;
-      ctx.fillRect(-PW * 0.7, -2, PW * 1.4, cr.band);
-      ctx.restore();
+    // 4. Optional alternating physical folds (inward valley + raised outward ridge)
+    if (showCreases) {
+      const creases = ph > 880
+        ? [
+            { type: "in", y: ph * (0.24 + rnd() * 0.04), tilt: (rnd() - 0.5) * 14, band: 34, strength: 0.92 },
+            { type: "out", y: ph * (0.51 + rnd() * 0.05), tilt: (rnd() - 0.5) * 16, band: 40, strength: 1.05 },
+            { type: "in", y: ph * (0.77 + rnd() * 0.04), tilt: (rnd() - 0.5) * 14, band: 34, strength: 0.85 },
+          ]
+        : [
+            { type: "in", y: ph * (0.31 + rnd() * 0.05), tilt: (rnd() - 0.5) * 15, band: 34, strength: 0.92 },
+            { type: "out", y: ph * (0.66 + rnd() * 0.05), tilt: (rnd() - 0.5) * 16, band: 40, strength: 1.05 },
+          ];
+      for (const cr of creases) paintCrease(ctx, ph, cr);
     }
 
     // 5. Soft directional studio light from top-left (highlight sheen + gentle lower-right falloff)
     ctx.globalCompositeOperation = "screen";
     const sheen = ctx.createRadialGradient(PW * 0.25, ph * 0.14, 8, PW * 0.30, ph * 0.22, Math.max(PW, ph) * 0.72);
-    sheen.addColorStop(0, "rgba(255, 254, 248, 0.24)");
-    sheen.addColorStop(0.45, "rgba(255, 254, 248, 0.07)");
-    sheen.addColorStop(1, "rgba(255, 254, 248, 0)");
+    sheen.addColorStop(0, "rgba(255, 255, 254, 0.22)");
+    sheen.addColorStop(0.45, "rgba(255, 255, 254, 0.06)");
+    sheen.addColorStop(1, "rgba(255, 255, 254, 0)");
     ctx.fillStyle = sheen;
     ctx.fillRect(0, 0, PW, ph);
 
     ctx.globalCompositeOperation = "multiply";
     const falloff = ctx.createLinearGradient(0, 0, PW * 0.55, ph);
     falloff.addColorStop(0, "rgba(255, 255, 255, 0)");
-    falloff.addColorStop(0.65, "rgba(255, 255, 255, 0)");
-    falloff.addColorStop(1, "rgba(216, 204, 186, 0.24)");
+    falloff.addColorStop(0.68, "rgba(255, 255, 255, 0)");
+    falloff.addColorStop(1, "rgba(222, 220, 215, 0.20)");
     ctx.fillStyle = falloff;
     ctx.fillRect(0, 0, PW, ph);
 
     // 6. Subtle top & bottom paper-roll curl shading
-    const topCurl = ctx.createLinearGradient(0, 0, 0, 28);
-    topCurl.addColorStop(0, "rgba(196, 184, 166, 0.32)");
-    topCurl.addColorStop(0.32, "rgba(242, 236, 226, 0.08)");
+    const topCurl = ctx.createLinearGradient(0, 0, 0, 26);
+    topCurl.addColorStop(0, "rgba(202, 200, 195, 0.28)");
+    topCurl.addColorStop(0.32, "rgba(244, 242, 240, 0.07)");
     topCurl.addColorStop(1, "rgba(255, 255, 255, 0)");
     ctx.fillStyle = topCurl;
-    ctx.fillRect(0, 0, PW, 28);
+    ctx.fillRect(0, 0, PW, 26);
 
-    const footCurl = ctx.createLinearGradient(0, ph - 34, 0, ph);
+    const footCurl = ctx.createLinearGradient(0, ph - 32, 0, ph);
     footCurl.addColorStop(0, "rgba(255, 255, 255, 0)");
-    footCurl.addColorStop(0.68, "rgba(222, 210, 192, 0.12)");
-    footCurl.addColorStop(1, "rgba(184, 170, 148, 0.36)");
+    footCurl.addColorStop(0.68, "rgba(226, 224, 220, 0.10)");
+    footCurl.addColorStop(1, "rgba(194, 191, 186, 0.30)");
     ctx.fillStyle = footCurl;
-    ctx.fillRect(0, ph - 34, PW, 34);
+    ctx.fillRect(0, ph - 32, PW, 32);
 
     ctx.restore();
   }
@@ -512,24 +700,20 @@
     ctx.textBaseline = "alphabetic";
     let y = 0;
 
-    // title and tagline
-    y += 52;
+    // title (top torn teeth sit in [0..TOOTH], so leave a clean top margin below the teeth)
+    y += 50 + TOOTH;
     ctx.fillStyle = INK_STRONG;
-    sized(ctx, 800, 29, c.title, inner);
+    sized(ctx, 800, 32, c.title, inner);
     ctx.textAlign = "center";
     bleed(true, true);
     ctx.fillText(c.title, PW / 2, y);
     bleed(false);
-    y += 23;
-    ctx.fillStyle = MUTED;
-    ctx.font = f(400, 11);
-    spaced(ctx, c.tagline, PW / 2, y, 0.7, inner);
 
     // the day, and when this was drawn
-    y += 28;
+    y += 30;
     c.head.forEach((h, i) => {
       if (i) y += 21;
-      row(h.label, h.value, y, { px: 11.8, labelColour: MUTED, valueColour: INK });
+      row(h.label, h.value, y, { px: 12.8, labelColour: MUTED, valueColour: INK });
     });
     y += 15;
     rule(y, true);
@@ -537,37 +721,33 @@
     // the day's cost
     y += 28;
     ctx.fillStyle = MUTED;
-    ctx.font = f(400, 11.5);
+    ctx.font = f(400, 12.5);
     spaced(ctx, c.totalLabel, PW / 2, y, 3.0, inner);
-    y += 56;
+    y += 58;
     ctx.fillStyle = INK_STRONG;
-    sized(ctx, 800, 52, c.total, inner);
+    sized(ctx, 800, 58, c.total, inner);
     ctx.textAlign = "center";
     bleed(true, true);
     ctx.fillText(c.total, PW / 2, y);
     bleed(false);
     y += 22;
-    ctx.fillStyle = MUTED;
-    sized(ctx, 400, 10, c.totalNote, inner);
-    spaced(ctx, c.totalNote, PW / 2, y, 1.5, inner);
-    y += 17;
     rule(y, true);
 
     // streak, requests, against an average day
     y += 26;
     c.stats.forEach((s, i) => {
       if (i) y += 21;
-      row(s.label, s.value, y, { px: 12.2, labelColour: INK_SOFT, valueColour: INK_STRONG, valueWeight: 700 });
+      row(s.label, s.value, y, { px: 13.2, labelColour: INK_SOFT, valueColour: INK_STRONG, valueWeight: 700 });
     });
     y += 15;
     rule(y);
 
     // each agent and its models, by cost
     y += 25;
-    row(c.agentHead[0], c.agentHead[1], y, { px: 11.2, colour: MUTED });
+    row(c.agentHead[0], c.agentHead[1], y, { px: 12, colour: MUTED });
     if (c.empty) {
       y += 27;
-      ctx.font = f(400, 12.2);
+      ctx.font = f(400, 13.2);
       ctx.fillStyle = MUTED;
       ctx.textAlign = "left";
       ctx.fillText(c.empty, L, y);
@@ -578,7 +758,7 @@
       ctx.globalAlpha = 0.88;
       drawIcon(ctx, icons.get(a.icon), L, y - 15, 18, scale);
       ctx.restore();
-      ctx.font = f(700, 14);
+      ctx.font = f(700, 15.2);
       ctx.fillStyle = INK_STRONG;
       bleed(true, false);
       ctx.textAlign = "right";
@@ -594,7 +774,7 @@
         ctx.globalAlpha = 0.78;
         drawIcon(ctx, icons.get(m.icon), L + 26, y - 10.5, 12, scale);
         ctx.restore();
-        ctx.font = f(400, 12);
+        ctx.font = f(400, 13);
         ctx.fillStyle = INK;
         ctx.textAlign = "right";
         ctx.fillText(m.value, R, y);
@@ -605,7 +785,7 @@
       }
       if (a.more) {
         y += 22;
-        ctx.font = f(400, 11);
+        ctx.font = f(400, 11.8);
         ctx.fillStyle = MUTED;
         ctx.textAlign = "left";
         ctx.fillText(a.more, L + 44, y);
@@ -614,7 +794,7 @@
     }
     if (c.moreAgents) {
       y += 22;
-      ctx.font = f(400, 11);
+      ctx.font = f(400, 11.8);
       ctx.fillStyle = MUTED;
       ctx.textAlign = "left";
       ctx.fillText(c.moreAgents, L + 26, y);
@@ -627,7 +807,7 @@
     c.tokens.forEach((s, i) => {
       if (i) y += 21;
       row(s.label, s.value, y, {
-        px: 12.2,
+        px: 13.2,
         labelColour: i === 0 ? INK : INK_SOFT,
         valueColour: i === 0 ? INK_STRONG : INK,
         labelWeight: i === 0 ? 700 : 400,
@@ -636,36 +816,9 @@
     });
     if (c.note) {
       y += 21;
-      row(c.note, "", y, { colour: MUTED, px: 10.8 });
+      row(c.note, "", y, { colour: MUTED, px: 11.6 });
     }
-    y += 18;
-    rule(y);
-
-    // the footer, one word of it bold
-    y += 23;
-    for (const line of c.footer) {
-      const parts = line.map((s, i) => ({ s, w: i === 1 ? 700 : 400 })).filter((p) => p.s);
-      const width = parts.reduce((n, p) => { ctx.font = f(p.w, 10.5); return n + ctx.measureText(p.s).width; }, 0);
-      let x = PW / 2 - width / 2;
-      ctx.textAlign = "left";
-      for (const p of parts) {
-        ctx.fillStyle = p.w === 700 ? INK : INK_SOFT;
-        ctx.font = f(p.w, 10.5);
-        ctx.fillText(p.s, x, y);
-        x += ctx.measureText(p.s).width;
-      }
-      y += 19;
-    }
-
-    // whose design the receipt follows
-    if (c.credit) {
-      ctx.font = f(400, 9.5);
-      ctx.fillStyle = MUTED;
-      ctx.textAlign = "center";
-      ctx.fillText(c.credit, PW / 2, y);
-      y += 18;
-    }
-    return Math.ceil(y + 6);
+    return Math.ceil(y + 24);
   }
 
   async function draw() {
@@ -683,8 +836,8 @@
     if (state.day !== day || n !== state.drawn) return;
     const scale = Math.max(2, Math.min(3, Math.ceil(window.devicePixelRatio || 1)));
 
-    // measure, then draw
-    const ph = slip(document.createElement("canvas").getContext("2d"), c, new Map(), 1) + TOOTH;
+    // measure, then draw (leave room for both top and bottom torn teeth)
+    const ph = slip(document.createElement("canvas").getContext("2d"), c, new Map(), 1) + TOOTH * 2;
     const none = bg.bg === "none";
     const side = none ? 0 : bg.pad;
     const W = PW + side * 2;
@@ -700,8 +853,9 @@
     // the backdrop the reader picked
     B.paint(ctx, W, H, scale, bg, img);
 
-    // the paper, torn along its foot, with layered contact + ambient shadow and natural texture
+    // the paper, torn along both top and bottom edges, with layered contact + ambient shadow
     const seed = seedOf(`${day.date || ""}|${state.span}|${day.from || ""}`);
+    const paperFill = paperTint(state.opts.tone).base;
     ctx.save();
     ctx.translate(side, top);
     const paper = receiptPath(ph, seed);
@@ -712,7 +866,7 @@
       ctx.shadowBlur = 38;
       ctx.shadowOffsetX = 0;
       ctx.shadowOffsetY = 16;
-      ctx.fillStyle = PAPER;
+      ctx.fillStyle = paperFill;
       ctx.fill(paper);
       ctx.restore();
       // Tight contact shadow directly beneath the paper edge
@@ -721,35 +875,37 @@
       ctx.shadowBlur = 8;
       ctx.shadowOffsetX = 0;
       ctx.shadowOffsetY = 2.5;
-      ctx.fillStyle = PAPER;
+      ctx.fillStyle = paperFill;
       ctx.fill(paper);
       ctx.restore();
     } else {
-      ctx.fillStyle = PAPER;
+      ctx.fillStyle = paperFill;
       ctx.fill(paper);
     }
 
-    // Clip to the torn paper silhouette and paint paper fibres, ink (multiplied into stock),
-    // and unified physical lighting + fold shading over both paper and ink.
+    // Clip to the torn paper silhouette and paint paper fibres, thermal-rendered ink
+    // (multiplied into stock), and unified physical lighting + concave/convex fold shading.
     ctx.save();
     ctx.clip(paper);
-    paintPaperSurface(ctx, ph, scale, seed);
-    // Print text & icons onto the paper using multiply so pulp grain breathes through ink
+    paintPaperSurface(ctx, ph, scale, seed, state.opts.tone);
+    // Print text & icons onto an offscreen ink buffer with thermal dot jitter & dropouts,
+    // then composite onto the paper with multiply so pulp grain breathes through ink.
+    const inkLayer = renderThermalInkLayer(c, icons, ph, scale, seed);
     ctx.save();
     ctx.globalCompositeOperation = "multiply";
-    slip(ctx, c, icons, scale);
+    ctx.drawImage(inkLayer, 0, 0, PW, ph);
     ctx.restore();
-    // Unified physical lighting, soft creases, roll curl, and micro-grain overprint
-    paintThermalOverprint(ctx, ph, scale, seed);
+    // Unified physical lighting, alternating valley & raised folds (if enabled), roll curl, and overprint
+    paintThermalOverprint(ctx, ph, scale, seed, state.opts.creases);
     // Delicate sunlit inner paper rim
-    ctx.strokeStyle = "rgba(255, 254, 250, 0.62)";
+    ctx.strokeStyle = "rgba(255, 255, 254, 0.72)";
     ctx.lineWidth = 1.25;
     ctx.stroke(paper);
     ctx.restore();
 
     // Hairline outer paper edge so light backdrops still separate cleanly from the slip
     ctx.save();
-    ctx.strokeStyle = "rgba(72, 62, 48, 0.16)";
+    ctx.strokeStyle = "rgba(72, 70, 66, 0.15)";
     ctx.lineWidth = 0.75;
     ctx.stroke(paper);
     ctx.restore();
@@ -933,7 +1089,7 @@
     clearTimeout(saveTimer);
     saveTimer = setTimeout(async () => {
       try {
-        await magpie.options.set({ ...state.bg });
+        await magpie.options.set({ ...state.bg, ...state.opts });
       } catch (e) {
         if (/429|too many/i.test(String(e?.message || e))) keep();
         else status(`${V.text(lang).keepFailed}: ${e?.message || e}`, true);
@@ -1031,6 +1187,8 @@
     $("pad").value = bg.pad;
     $("blur").value = bg.blur;
     $("dim").value = bg.dim;
+    $("tone").value = state.opts.tone;
+    $("creases").checked = state.opts.creases;
     pop.classList.toggle("photo", B.meta(bg.bg).photo === true);
     pop.classList.toggle("none", bg.bg === "none");
     paintChip();
@@ -1084,6 +1242,16 @@
     else pick({ bg: b.dataset.bg });
   });
   for (const id of ["pad", "blur", "dim"]) $(id).addEventListener("input", (e) => pick({ [id]: e.target.value }));
+  $("tone").addEventListener("input", (e) => {
+    state.opts = normOpts({ ...state.opts, tone: e.target.value });
+    keep();
+    draw();
+  });
+  $("creases").addEventListener("change", (e) => {
+    state.opts = normOpts({ ...state.opts, creases: !!e.target.checked });
+    keep();
+    draw();
+  });
   document.addEventListener("click", (e) => { if (!e.target.closest(".bgpick")) closePop(); });
   document.addEventListener("keydown", (e) => { if (e.key === "Escape") closePop(); });
 
@@ -1187,7 +1355,9 @@
   words();
   paintBar();
   try {
-    state.bg = B.norm(await magpie.options.get());
+    const saved = await magpie.options.get();
+    state.bg = B.norm(saved);
+    state.opts = normOpts(saved);
   } catch {
     // the default backdrop, until the reader picks one
   }

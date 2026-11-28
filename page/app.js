@@ -812,19 +812,21 @@
       }
     };
     // a label at the left and its value at the right, with optional receipt dot leaders
+    const spaceCJK = (s) => String(s).replace(/(\d)(?=[\u4e00-\u9fff])|([\u4e00-\u9fff])(?=\d)/g, "$1$2\u2009");
     const row = (label, value, y, o = {}) => {
       const px = o.px || 12.2;
+      const val = spaceCJK(value);
       ctx.font = f(o.valueWeight || o.weight || 400, px);
       ctx.fillStyle = o.valueColour || o.colour || INK;
       ctx.textAlign = "right";
-      ctx.fillText(value, R, y);
-      const vw = ctx.measureText(value).width;
+      ctx.fillText(val, R, y);
+      const vw = ctx.measureText(val).width;
       ctx.font = f(o.labelWeight || o.weight || 400, px);
       ctx.fillStyle = o.labelColour || o.colour || INK_SOFT;
       ctx.textAlign = "left";
-      const shown = fit(ctx, label, inner - vw - 14);
+      const shown = fit(ctx, spaceCJK(label), inner - vw - 14);
       ctx.fillText(shown, L, y);
-      if (o.leader && value) {
+      if (o.leader && val) {
         const lw = ctx.measureText(shown).width;
         const x0 = L + lw + 8;
         const x1 = R - vw - 8;
@@ -884,15 +886,7 @@
     bleed(true, true);
     ctx.fillText(c.total, PW / 2, y);
     bleed(false);
-    if (c.totalNote) {
-      y += 22;
-      ctx.fillStyle = MUTED;
-      ctx.font = f(400, 10.2);
-      spaced(ctx, c.totalNote, PW / 2, y, 1.0, inner);
-      y += 16;
-    } else {
-      y += 22;
-    }
+    y += 22;
     rule(y, true);
 
     // streak, requests, against an average day

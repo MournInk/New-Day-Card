@@ -1,6 +1,6 @@
 {
   "name": "@magpie-community/page-day-card",
-  "version": "0.3.5",
+  "version": "1.0.0",
   "description": "A page in magpie's window that prints a day, week, month or all of your AI usage as a thermal receipt: cost, tokens, each agent and its models, your streak and your average day, on paper whose tone, print distortion and creases you set. Copy it as a picture or save it as a PNG",
   "files": ["page", "README.md", "NOTICE", "LICENSE"],
   "keywords": ["magpie", "magpie-page", "usage", "tokens", "cost", "card", "receipt"],

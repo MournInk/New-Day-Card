@@ -8,30 +8,26 @@
   const theme = await magpie.ready;
   let lang = theme.lang;
   const zone = (() => { try { return Intl.DateTimeFormat().resolvedOptions().timeZone || ""; } catch { return ""; } })();
-  const state = { date: "", span: "day", day: null, icons: new Map(), loading: 0, drawn: 0, bg: B.norm(null), opts: { creases: true, tone: 25 } };
+  const state = { date: "", span: "day", day: null, icons: new Map(), loading: 0, drawn: 0, bg: B.norm(null), opts: { creases: true, tone: 25, distort: 50, depth: 50 } };
+  // the paper's settings, made sound: tone, distortion and crease depth are
+  // 0 to 100; distortion and depth are as the slip first had them at 50
   const normOpts = (o) => {
     const src = o && typeof o === "object" ? o : {};
     const creases = typeof src.creases === "boolean" ? src.creases : true;
-    const toneNum = Math.round(Number(src.tone));
-    const tone = Number.isFinite(toneNum) ? Math.min(100, Math.max(0, toneNum)) : 25;
-    return { creases, tone };
+    const pct = (v, def) => {
+      const n = Math.round(Number(v));
+      return Number.isFinite(n) ? Math.min(100, Math.max(0, n)) : def;
+    };
+    return { creases, tone: pct(src.tone, 25), distort: pct(src.distort, 50), depth: pct(src.depth, 50) };
   };
+  // the paper's colour under the light, for the Paper tone slider: 0 is
+  // fresh thermal stock, a cool clean white; 100 a slip that has spent a
+  // summer in a wallet
   const paperTint = (tone) => {
-    // tone: 0 (cool crisp white) -> 100 (warm aged yellow-ivory)
     const t = Math.min(1, Math.max(0, Number(tone ?? 25) / 100));
     const mix = (a, b) => Math.round(a + (b - a) * t);
-    const hex = (r, g, b) => `#${[r, g, b].map((v) => v.toString(16).padStart(2, "0")).join("")}`;
-    return {
-      base: hex(mix(251, 244), mix(251, 236), mix(252, 214)),
-      stops: [
-        hex(mix(254, 249), mix(254, 243), mix(255, 224)),
-        hex(mix(251, 245), mix(251, 237), mix(252, 215)),
-        hex(mix(248, 240), mix(248, 231), mix(249, 206)),
-        hex(mix(244, 235), mix(244, 224), mix(246, 196)),
-      ],
-      rgb: [mix(251, 244), mix(251, 236), mix(252, 214)],
-      warmth: t,
-    };
+    const rgb = [mix(249, 244), mix(250, 234), mix(251, 209)];
+    return { rgb, base: `rgb(${rgb.join(", ")})`, warmth: t };
   };
 
   // ---- words ----
@@ -49,12 +45,17 @@
   }
 
   // ---- the receipt's look: fixed, as a printed thermal slip is, in either theme ----
-  const INK_STRONG = "#171719";   // dense thermal ink: title, hero total, agent totals, key metrics
-  const INK = "#2c2b2e";          // primary receipt ink: values, model costs, header values
-  const INK_SOFT = "#555351";     // secondary ink: row labels, model names, footer prose
-  const MUTED = "#817e79";        // faded ink: tagline, disclaimers, table head, metadata labels
-  const PAPER = "#faf9f6";        // crisp off-white thermal paper base (very light, barely warm)
-  const DASH = "#9d9a94";         // perforated / dotted thermal rule
+  // A thermal head prints one ink. What reads darker or lighter on a slip is
+  // how much of it took: bold heats each dot longer, small print is finer.
+  // So every tone here is that ink at a density, as the colour it prints on
+  // white (the print is multiplied into the paper), never a grey of its own.
+  const INK_RGB = [27, 26, 32];
+  const inkAt = (d) => INK_RGB.map((v) => Math.round(255 - (255 - v) * d));
+  const ink = (d) => `rgb(${inkAt(d).join(", ")})`;
+  const INK_STRONG = ink(1);    // the title, the total, each agent, the token total, the stats' figures
+  const INK = ink(0.9);         // figures: the date's, each model's cost, the token counts
+  const INK_SOFT = ink(0.8);    // labels and model names
+  const MUTED = ink(0.62);      // captions: the date's labels, the total's, the table's head, what was left out
   const MONO = '"Day Mono", "SF Mono", "Courier New", ui-monospace, SFMono-Regular, Menlo, Consolas, "PingFang SC", "Hiragino Sans", "Microsoft YaHei", "Noto Sans CJK SC", monospace';
 
   // JetBrains Mono from fonts.js's bytes: no fetch, which the frame can't make
@@ -93,9 +94,11 @@
   // paper's, and what is clear around it stays clear. A tile with no light
   // ground (an app icon, an illustration like Cindy's) prints in greys from
   // its own darkest to its lightest, so it doesn't fill in as a block.
-  function drawIcon(ctx, ic, x, y, size, scale) {
+  // dense: how much ink it takes, as ink() has it. What is left the paper's
+  // is white here, since the print is multiplied into the paper.
+  function drawIcon(ctx, ic, x, y, size, scale, dense = 1) {
     if (!ic) {
-      ctx.fillStyle = INK;
+      ctx.fillStyle = ink(dense);
       ctx.beginPath();
       ctx.arc(x + size / 2, y + size / 2, size * 0.22, 0, Math.PI * 2);
       ctx.fill();
@@ -109,7 +112,6 @@
     const w = ic.img.naturalWidth * ratio, h = ic.img.naturalHeight * ratio;
     o.drawImage(ic.img, (px - w) / 2, (px - h) / 2, w, h);
     let clear = ic.mono;
-    const paperRgb = paperTint(state.opts.tone).rgb;
     if (!clear) {
       try {
         const d = o.getImageData(0, 0, px, px);
@@ -139,7 +141,7 @@
         const tile = solid >= px * px * 0.8 || (x1 >= 0 && solid >= box * 0.75 && box >= px * px * 0.4);
         clear = !ground && !tile;
         if (!clear) {
-          const ink = [0x24, 0x23, 0x26], paper = paperRgb;
+          const inked = inkAt(dense), paper = [255, 255, 255];
           let tone = null;
           if (!ground) {
             tones.sort((a, b) => a - b);
@@ -155,7 +157,7 @@
               const t = Math.min(1, Math.max(0, (lum(i) - 0.65) / 0.2));
               l = t * t * (3 - 2 * t);
             }
-            for (let k = 0; k < 3; k++) p[i + k] = ink[k] + (paper[k] - ink[k]) * l;
+            for (let k = 0; k < 3; k++) p[i + k] = inked[k] + (paper[k] - inked[k]) * l;
           }
           o.putImageData(d, 0, 0);
         }
@@ -165,7 +167,7 @@
     }
     if (clear) {
       o.globalCompositeOperation = "source-in";
-      o.fillStyle = INK;
+      o.fillStyle = ink(dense);
       o.fillRect(0, 0, px, px);
     }
     ctx.drawImage(off, x, y, size, size);
@@ -176,8 +178,8 @@
   const PAD = 30; // the paper's margin; the backdrop's is the reader's (state.bg.pad)
   const TOOTH = 5.5; // the torn edge's teeth
 
-  // Deterministic PRNG for organic paper grain, creases, and torn edges so every
-  // redraw of the same receipt stays crisp and consistent.
+  // A seeded PRNG, so a day's receipt is the same paper, tear, folds and
+  // print every time it is drawn.
   function mulberry32(seed) {
     let a = seed >>> 0;
     return () => {
@@ -197,163 +199,200 @@
     return h >>> 0;
   }
 
-  // Reusable tile of fine uncoated thermal-paper fibre, mottling, & grain (clean off-white stock).
-  let grainTile = null;
-  let grainScale = 0;
-  function getPaperGrain(scale) {
-    if (grainTile && grainScale === scale) return grainTile;
-    const size = 220;
-    const px = Math.ceil(size * scale);
-    const cv = document.createElement("canvas");
-    cv.width = cv.height = px;
-    const g = cv.getContext("2d");
-    const img = g.createImageData(px, px);
-    const d = img.data;
-    const rnd = mulberry32(0x51a7e91d);
-    // Fine matte pulp grain: crisp neutral-cool / barely warm off-white stock
-    for (let i = 0; i < d.length; i += 4) {
-      const n = (rnd() + rnd() - 1); // triangular distribution centred at 0
-      if (n > 0) {
-        d[i] = 255; d[i + 1] = 255; d[i + 2] = 253;
-        d[i + 3] = Math.round(n * 30);
-      } else {
-        d[i] = 112; d[i + 1] = 109; d[i + 2] = 104;
-        d[i + 3] = Math.round(-n * 28);
-      }
-    }
-    g.putImageData(img, 0, 0);
-
-    g.scale(px / size, px / size);
-    // Low-frequency organic pulp mottling (very pale neutral paper clouds)
-    for (let i = 0; i < 24; i++) {
-      const cx = rnd() * size;
-      const cy = rnd() * size;
-      const r = 18 + rnd() * 34;
-      const shade = i % 2 === 0;
-      const mg = g.createRadialGradient(cx, cy, 0, cx, cy, r);
-      mg.addColorStop(0, shade ? "rgba(148, 144, 138, 0.032)" : "rgba(255, 255, 254, 0.055)");
-      mg.addColorStop(1, "rgba(148, 144, 138, 0)");
-      g.fillStyle = mg;
-      for (const ox of [-size, 0, size]) {
-        for (const oy of [-size, 0, size]) {
-          if (cx + ox + r < 0 || cx + ox - r > size || cy + oy + r < 0 || cy + oy - r > size) continue;
-          g.beginPath();
-          g.arc(cx + ox, cy + oy, r, 0, Math.PI * 2);
-          g.fill();
-        }
-      }
-    }
-    // Delicate cellulose fibres & faint specks
-    g.lineCap = "round";
-    for (let i = 0; i < 95; i++) {
-      const x = rnd() * size;
-      const y = rnd() * size;
-      const len = 3 + rnd() * 8.5;
-      const ang = rnd() * Math.PI * 2;
-      const bend = (rnd() - 0.5) * 2.2;
-      const ex = x + Math.cos(ang) * len;
-      const ey = y + Math.sin(ang) * len;
-      const mx = (x + ex) / 2 - Math.sin(ang) * bend;
-      const my = (y + ey) / 2 + Math.cos(ang) * bend;
-      g.strokeStyle = i % 3 === 0 ? "rgba(255, 255, 254, 0.28)" : "rgba(128, 124, 118, 0.08)";
-      g.lineWidth = 0.42 + rnd() * 0.45;
-      g.beginPath();
-      g.moveTo(x, y);
-      g.quadraticCurveTo(mx, my, ex, ey);
-      g.stroke();
-    }
-    for (let i = 0; i < 24; i++) {
-      const x = rnd() * size;
-      const y = rnd() * size;
-      g.fillStyle = i % 4 === 0 ? "rgba(92, 88, 84, 0.12)" : "rgba(120, 116, 110, 0.085)";
-      g.beginPath();
-      g.arc(x, y, 0.3 + rnd() * 0.5, 0, Math.PI * 2);
-      g.fill();
-    }
-    grainTile = cv;
-    grainScale = scale;
-    return cv;
+  // Where the slip was folded to go in a pocket, and which way each fold
+  // went: an accordion, so a valley and a ridge take turns. y is the fold's
+  // middle; tilt is how much lower its right end is than its left.
+  function foldsOf(ph, seed) {
+    const rnd = mulberry32(seed ^ 0x85ebca6b);
+    const n = ph > 880 ? 3 : 2;
+    return Array.from({ length: n }, (_, i) => ({
+      ridge: i % 2 === 1,
+      y: ph * ((i + 1) / (n + 1) + (rnd() - 0.5) * 0.06),
+      tilt: (rnd() - 0.5) * 12,
+      depth: 0.8 + rnd() * 0.35,
+      seed: (rnd() * 4294967296) >>> 0,
+    }));
   }
 
-  // Build the receipt paper silhouette: organic torn serrated teeth on BOTH top and bottom edges.
-  function receiptPath(ph, seed) {
+  // The paper's outline. Both ends were torn on the printer's serrated bar:
+  // each tooth a little uneven and its sides a little ragged, the tear as a
+  // whole a little off square. The sides are slit straight, but a fold
+  // leaves a small nick in each, as deep as the fold (deep, as paintFold).
+  function receiptPath(ph, seed, folds, deep) {
     const rnd = mulberry32(seed ^ 0x9e3779b9);
     const paper = new Path2D();
-    const teethTop = Math.round(PW / (TOOTH * 1.9));
-    const twTop = PW / teethTop;
-    paper.moveTo(0, TOOTH);
-    for (let i = 0; i < teethTop; i++) {
-      const peakX = i * twTop + twTop * (0.38 + rnd() * 0.24);
-      const peakY = rnd() * 1.6;
-      const valleyY = TOOTH + (rnd() - 0.5) * 1.4;
-      paper.lineTo(peakX, peakY);
-      paper.lineTo((i + 1) * twTop, i === teethTop - 1 ? TOOTH : valleyY);
-    }
-    paper.lineTo(PW, ph - TOOTH);
-    // Bottom torn serrated edge with natural tooth spacing/depth jitter
     const teeth = Math.round(PW / (TOOTH * 1.9));
     const tw = PW / teeth;
-    for (let i = teeth - 1; i >= 0; i--) {
-      const peakX = i * tw + tw * (0.38 + rnd() * 0.24);
-      const peakY = ph - rnd() * 1.6;
-      const valleyY = ph - TOOTH + (rnd() - 0.5) * 1.4;
-      paper.lineTo(peakX, peakY);
-      paper.lineTo(i * tw, i === 0 ? ph - TOOTH : valleyY);
+    // how far a tear has run off square at x: up to 1.4px, toward one side
+    const lean = () => {
+      const k = rnd() * 1.4, right = rnd() < 0.5;
+      return (x) => k * (right ? x / PW : 1 - x / PW);
+    };
+    const head = lean(), foot = lean();
+    let x0 = 0, y0 = TOOTH + head(0);
+    // from the last point to (x, y), torn: a few points knocked off the line
+    const tear = (x, y, n = 3) => {
+      for (let k = 1; k <= n; k++) {
+        const t = k / (n + 1);
+        paper.lineTo(x0 + (x - x0) * t + (rnd() - 0.5) * 0.7, y0 + (y - y0) * t + (rnd() - 0.5) * 0.7);
+      }
+      paper.lineTo(x, y);
+      x0 = x;
+      y0 = y;
+    };
+    // a tooth's tip tore rather than was cut: a little blunt, a little uneven
+    const tip = (x, y, dir) => {
+      const half = 0.25 + rnd() * 0.4;
+      tear(x + dir * -half, y + dir * rnd() * 0.4);
+      tear(x + dir * half, y + dir * rnd() * 0.4, 0);
+    };
+    paper.moveTo(x0, y0);
+    for (let i = 0; i < teeth; i++) {
+      const peak = i * tw + tw * (0.36 + rnd() * 0.28);
+      tip(peak, rnd() * 1.6 + head(peak), 1);
+      const x = (i + 1) * tw;
+      tear(x, (i === teeth - 1 ? TOOTH : TOOTH + (rnd() - 0.5) * 1.8) + head(x));
     }
+    // a nick where a fold meets a side, `into` the paper
+    const nick = (x, y, into, down) => {
+      paper.lineTo(x, y - 2.4 * down);
+      paper.lineTo(x + into, y);
+      paper.lineTo(x, y + 2.4 * down);
+    };
+    const into = (fd) => (fd.ridge ? 0.35 : 0.6) * Math.min(1.5, deep);
+    for (const fd of folds) nick(PW, fd.y + fd.tilt / 2, -into(fd), 1);
+    x0 = PW;
+    y0 = ph - TOOTH - foot(PW);
+    paper.lineTo(x0, y0);
+    for (let i = teeth - 1; i >= 0; i--) {
+      const peak = i * tw + tw * (0.36 + rnd() * 0.28);
+      tip(peak, ph - rnd() * 1.6 - foot(peak), -1);
+      const x = i * tw;
+      tear(x, ph - (i === 0 ? TOOTH : TOOTH + (rnd() - 0.5) * 1.8) - foot(x));
+    }
+    for (const fd of [...folds].reverse()) nick(0, fd.y - fd.tilt / 2, into(fd), -1);
     paper.closePath();
     return paper;
   }
 
-  // Paint the crisp, controllable off-white -> warm-ivory thermal-paper base & pulp fibre texture.
-  function paintPaperSurface(ctx, ph, scale, seed, tone) {
-    const rnd = mulberry32(seed ^ 0x243f6a88);
-    const tint = paperTint(tone);
-
-    // 1. Clean thermal stock driven by the Paper tone slider (white -> warm yellow)
-    const baseGrad = ctx.createLinearGradient(0, 0, PW * 0.12, ph);
-    baseGrad.addColorStop(0, tint.stops[0]);
-    baseGrad.addColorStop(0.28, tint.stops[1]);
-    baseGrad.addColorStop(0.74, tint.stops[2]);
-    baseGrad.addColorStop(1, tint.stops[3]);
-    ctx.fillStyle = baseGrad;
-    ctx.fillRect(0, 0, PW, ph);
-
-    // 2. Subtle edge tone (slightly warmer as paper tone increases)
-    const edgeWarmth = 0.045 + tint.warmth * 0.045;
-    const edgeTone = ctx.createLinearGradient(0, 0, PW, 0);
-    edgeTone.addColorStop(0, `rgba(130, 122, 108, ${edgeWarmth})`);
-    edgeTone.addColorStop(0.07, "rgba(130, 122, 108, 0)");
-    edgeTone.addColorStop(0.93, "rgba(130, 122, 108, 0)");
-    edgeTone.addColorStop(1, `rgba(124, 116, 102, ${edgeWarmth + 0.01})`);
-    ctx.fillStyle = edgeTone;
-    ctx.fillRect(0, 0, PW, ph);
-
-    // 3. Tiled organic paper grain, mottling & cellulose fibres
-    const tile = getPaperGrain(scale);
-    const pat = ctx.createPattern(tile, "repeat");
-    if (pat) {
-      const ox = Math.floor(rnd() * 80);
-      const oy = Math.floor(rnd() * 80);
-      const m = new DOMMatrix().translateSelf(ox, oy).scaleSelf(220 / tile.width, 220 / tile.height);
-      pat.setTransform(m);
-      ctx.fillStyle = pat;
-      ctx.fillRect(0, 0, PW, ph);
+  // The stock under the coating: soft clouds where its fibre web is a little
+  // thicker or thinner, a few millimetres across, over a coarser unevenness.
+  // A layer laid over the paper's colour (warm grey where the paper is
+  // duller, white where it is brighter), one sample a CSS pixel; kept for
+  // the paper's size and seed.
+  let formation = null;
+  function paperFormation(ph, seed) {
+    const w = PW, h = Math.ceil(ph);
+    const key = `${h}|${seed}`;
+    if (formation?.key === key) return formation.canvas;
+    const cv = document.createElement("canvas");
+    cv.width = w;
+    cv.height = h;
+    const g = cv.getContext("2d");
+    const img = g.createImageData(w, h);
+    const d = img.data;
+    const rnd = mulberry32(seed ^ 0x2545f491);
+    // value noise, three octaves: a lattice of random values, eased between
+    const lattice = (cell) => {
+      const gw = Math.ceil(w / cell) + 2, gh = Math.ceil(h / cell) + 2;
+      const v = new Float32Array(gw * gh);
+      for (let i = 0; i < v.length; i++) v[i] = rnd() * 2 - 1;
+      return { inv: 1 / cell, gw, v };
+    };
+    const octaves = [[lattice(140), 0.45], [lattice(42), 0.35], [lattice(12), 0.2]];
+    const ease = (t) => t * t * (3 - 2 * t);
+    const n = new Float32Array(w * h);
+    for (const [{ inv, gw, v }, weight] of octaves) {
+      for (let y = 0; y < h; y++) {
+        const fy = y * inv, iy = fy | 0, ty = ease(fy - iy);
+        for (let x = 0; x < w; x++) {
+          const fx = x * inv, ix = fx | 0, tx = ease(fx - ix);
+          const r0 = iy * gw + ix, r1 = r0 + gw;
+          const a = v[r0] + (v[r0 + 1] - v[r0]) * tx;
+          const b = v[r1] + (v[r1 + 1] - v[r1]) * tx;
+          n[y * w + x] += (a + (b - a) * ty) * weight;
+        }
+      }
     }
-
-    // 4. Barely perceptible horizontal roller micro-lines across the thermal stock
-    ctx.save();
-    ctx.fillStyle = "rgba(115, 112, 108, 0.015)";
-    for (let y = 3; y < ph; y += 4.5) {
-      if (rnd() > 0.45) ctx.fillRect(0, y, PW, 0.7);
+    for (let p = 0, i = 0; p < n.length; p++, i += 4) {
+      const v = n[p];
+      if (v > 0) {
+        d[i] = 104; d[i + 1] = 94; d[i + 2] = 80;
+        d[i + 3] = Math.min(255, v * 17);
+      } else {
+        d[i] = d[i + 1] = d[i + 2] = 255;
+        d[i + 3] = Math.min(255, -v * 50);
+      }
     }
-    ctx.restore();
+    g.putImageData(img, 0, 0);
+    formation = { key, canvas: cv };
+    return cv;
   }
 
-  // Render the printed ink layer onto an offscreen canvas and apply realistic thermal-printer
-  // artifacts: subtle dot-matrix quantization, micro horizontal/vertical heat-element jitter,
-  // random dropped thermal dots (missing pixels), faint dead/weak thermal-head columns, and
-  // slight ink-bleed variation.
-  function renderThermalInkLayer(c, icons, ph, scale, seed) {
+  // The coating's tooth: noise a bitmap pixel fine, each pixel softened by
+  // its neighbours. A tile that repeats will do: noise has no shape to be
+  // seen repeating.
+  let toothTile = null;
+  function paperTooth() {
+    if (toothTile) return toothTile;
+    const n = 192;
+    const cv = document.createElement("canvas");
+    cv.width = cv.height = n;
+    const g = cv.getContext("2d");
+    const img = g.createImageData(n, n);
+    const d = img.data;
+    const rnd = mulberry32(0x51a7e91d);
+    const raw = new Float32Array(n * n);
+    for (let i = 0; i < raw.length; i++) raw[i] = rnd() - 0.5;
+    const at = (x, y) => raw[((y + n) % n) * n + ((x + n) % n)];
+    for (let y = 0; y < n; y++) {
+      for (let x = 0; x < n; x++) {
+        const v = at(x, y) * 0.6 + (at(x + 1, y) + at(x - 1, y) + at(x, y + 1) + at(x, y - 1)) * 0.1;
+        const i = (y * n + x) * 4;
+        if (v > 0) {
+          d[i] = d[i + 1] = d[i + 2] = 255;
+          d[i + 3] = Math.round(v * 30);
+        } else {
+          d[i] = 70; d[i + 1] = 62; d[i + 2] = 52;
+          d[i + 3] = Math.round(-v * 20);
+        }
+      }
+    }
+    g.putImageData(img, 0, 0);
+    toothTile = cv;
+    return cv;
+  }
+  // the tooth over the paper, a tile pixel to a bitmap pixel
+  function paintTooth(ctx, ph, scale, alpha) {
+    const pat = ctx.createPattern(paperTooth(), "repeat");
+    if (!pat) return;
+    pat.setTransform(new DOMMatrix().scaleSelf(1 / scale, 1 / scale));
+    ctx.save();
+    ctx.globalAlpha = alpha;
+    ctx.fillStyle = pat;
+    ctx.fillRect(-4, 0, PW + 8, ph);
+    ctx.restore();
+  }
+  // a few flecks of dust caught in the coating
+  function paintSpecks(ctx, ph, seed) {
+    const rnd = mulberry32(seed ^ 0x7f4a7c15);
+    for (let i = 0, n = 4 + Math.floor(rnd() * 4); i < n; i++) {
+      ctx.fillStyle = `rgba(64, 56, 46, ${0.1 + rnd() * 0.16})`;
+      ctx.beginPath();
+      ctx.arc(8 + rnd() * (PW - 16), 12 + rnd() * (ph - 24), 0.25 + rnd() * 0.4, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+
+  // The print: the slip's words and logos as the thermal head lays them
+  // down, on an offscreen layer that is then multiplied into the paper.
+  // wear (the Distortion slider: 0 at its left, 1 at its middle, 2 at its
+  // right) is how much the head's faults show; 0 prints clean. Kept for the
+  // slip, its size, seed and wear, so the other sliders don't print it again.
+  let printed = null;
+  function inkLayer(c, icons, ph, scale, seed, wear) {
+    const key = JSON.stringify([c, ph, scale, seed, wear, [...icons].map(([k, v]) => [k, !!v])]);
+    if (printed?.key === key) return printed.canvas;
     const w = Math.ceil(PW * scale);
     const h = Math.ceil(ph * scale);
     const off = document.createElement("canvas");
@@ -361,45 +400,59 @@
     off.height = h;
     const o = off.getContext("2d");
     o.setTransform(scale, 0, 0, scale, 0, 0);
-    slip(o, c, icons, scale);
+    slip(o, c, icons, scale, wear);
+    if (wear > 0) wearPrint(o, w, h, scale, seed, wear);
+    printed = { key, canvas: off };
+    return off;
+  }
 
-    // Pixel-level thermal printhead simulation (only runs on non-transparent ink pixels)
+  // The head's faults, s times as strong as at the slider's middle: the
+  // soft fringe of a stroke snaps unevenly, as dots are on or off; inside
+  // one a dot now and then drops out or takes less; a nozzle column heats a
+  // little its own way, one is weak and rarely one leaves a faint streak; a
+  // dot row slips a pixel as the roller does and the density wavers row to
+  // row; a band of the head runs a touch light all the way down; and a dot
+  // that ran cool prints lighter and a little warmer. Every deviation from a
+  // clean print is s times as far, and every fault s times as likely, so
+  // the faults come in one by one as the slider moves rather than jumping.
+  function wearPrint(o, w, h, scale, seed, s) {
     const img = o.getImageData(0, 0, w, h);
     const src = new Uint8ClampedArray(img.data);
     const dst = img.data;
     const rnd = mulberry32(seed ^ 0x6c8e9cf5);
-
-    // Thermal dot cell size in backing pixels (~0.85 CSS px -> authentic ~180-203 dpi POS feel)
+    const by = (m) => 1 + (m - 1) * s;
+    // a thermal dot in bitmap pixels: ~0.85 CSS px, a 180–203 dpi head
     const dot = Math.max(1, Math.round(scale * 0.8));
     const cols = Math.ceil(w / dot);
     const rows = Math.ceil(h / dot);
-
-    // 1. Per-column thermal heating element sensitivity (a couple of slightly weaker nozzles)
     const colGain = new Float32Array(cols);
     for (let cx = 0; cx < cols; cx++) {
-      let g = 0.94 + rnd() * 0.10;
-      if (rnd() < 0.018) g *= 0.62 + rnd() * 0.22; // noticeably weaker nozzle column
-      else if (rnd() < 0.004) g *= 0.35 + rnd() * 0.18; // rare faint thermal streak
-      colGain[cx] = g;
+      const g = 0.94 + rnd() * 0.1;
+      const weak = rnd(), weakBy = 0.62 + rnd() * 0.22;
+      const streak = rnd(), streakBy = 0.35 + rnd() * 0.18;
+      // never quite gone, so a worn slip still reads (the weakest at the middle is 0.33)
+      colGain[cx] = Math.max(0.3, by(g * (weak < 0.018 * s ? weakBy : streak < 0.004 * s ? streakBy : 1)));
     }
-
-    // 2. Per-row stepper-motor feed micro-jitter & subtle horizontal density wave
     const rowShift = new Int8Array(rows);
     const rowGain = new Float32Array(rows);
     for (let ry = 0; ry < rows; ry++) {
-      // Occasional tiny 1-pixel horizontal micro-wobble (mimics receipt roller slippage)
       const r = rnd();
-      rowShift[ry] = r < 0.07 ? -1 : r > 0.93 ? 1 : 0;
-      rowGain[ry] = 0.94 + rnd() * 0.11;
+      rowShift[ry] = r < 0.07 * s ? -1 : r > 1 - 0.07 * s ? 1 : 0;
+      rowGain[ry] = by(0.94 + rnd() * 0.11);
     }
-
-    // Fast deterministic spatial hash for thermal dot-cell dropout & edge roughness
+    // bands of the head that print a touch light down the whole slip
+    const bands = mulberry32(seed ^ 0x3c6ef372);
+    const xGain = new Float32Array(w).fill(1);
+    for (let i = 0; i < 8; i++) {
+      const x0 = (PAD * 0.4 + bands() * (PW - PAD * 0.8)) * scale;
+      const bw = (7 + bands() * 20) * scale;
+      for (let x = Math.max(0, Math.floor(x0)); x < Math.min(w, x0 + bw); x++) xGain[x] *= 1 - 0.08 * s * (1 - Math.abs(((x - x0) / bw) * 2 - 1));
+    }
     const hash2 = (x, y) => {
       let n = (Math.imul(x, 374761393) + Math.imul(y, 668265263) + seed) | 0;
       n = Math.imul(n ^ (n >>> 13), 1274126177);
       return ((n ^ (n >>> 16)) >>> 0) / 4294967296;
     };
-
     for (let y = 0; y < h; y++) {
       const ry = Math.floor(y / dot);
       const shiftX = rowShift[ry];
@@ -411,209 +464,156 @@
         const si = (rowOff + sx) * 4;
         const a = src[si + 3];
         if (a === 0) continue;
-
         const di = (rowOff + x) * 4;
         const cx = Math.floor(x / dot);
         const hCell = hash2(cx, ry);
         const hFine = hash2(x, y);
-
-        // Edge pixels get crisp thermal-dot bite / micro-speckling; interior pixels stay readable
-        // with occasional tiny dropped thermal dots (missing 1-dot pinholes).
-        let alpha = a;
-        const isEdge = a < 215;
-
-        if (isEdge) {
-          // Slight thermal edge roughening: snap soft anti-aliased fringe unevenly
-          if (hCell < 0.24 && a < 125) {
-            alpha = Math.round(a * 0.28);
-          } else if (hCell > 0.78 && a > 90) {
-            alpha = Math.min(255, Math.round(a * 1.18));
-          } else {
-            alpha = Math.round(a * (0.78 + hFine * 0.34));
-          }
-        } else {
-          // Solid ink body: rare micro thermal dot dropout (1-2% of cells) & subtle ink density grain
-          if (hCell < 0.022) {
-            alpha = Math.round(a * (0.18 + hFine * 0.26));
-          } else if (hCell < 0.075) {
-            alpha = Math.round(a * (0.68 + hFine * 0.18));
-          } else {
-            alpha = Math.round(a * (0.88 + hFine * 0.16));
-          }
-        }
-
-        // Apply printhead column & stepper row density variation
-        const density = colGain[cx] * rGain;
-        alpha = Math.max(0, Math.min(255, Math.round(alpha * density)));
-
-        // Subtle warm-charcoal ink density shift when a thermal dot is slightly under-heated
-        const underHeated = density < 0.85 ? (0.85 - density) * 45 : 0;
-        dst[di] = Math.min(255, src[si] + underHeated);
-        dst[di + 1] = Math.min(255, src[si + 1] + underHeated);
-        dst[di + 2] = Math.min(255, src[si + 2] + underHeated * 0.92);
-        dst[di + 3] = alpha;
+        let k;
+        if (a < 215) {
+          if (hCell < 0.24 * s && a < 125) k = 1 - 0.72 * s;
+          else if (hCell > 1 - 0.22 * s && a > 90) k = 1 + 0.18 * s;
+          else k = by(0.78 + hFine * 0.34);
+        } else if (hCell < 0.022 * s) k = by(0.18 + hFine * 0.26);
+        else if (hCell < 0.075 * s) k = by(0.68 + hFine * 0.18);
+        else k = by(0.88 + hFine * 0.16);
+        const density = colGain[cx] * rGain * xGain[x];
+        dst[di + 3] = Math.max(0, Math.min(255, Math.round(a * Math.max(0, k) * density)));
+        const cool = density < 0.85 ? (0.85 - density) * 45 : 0;
+        dst[di] = Math.min(255, src[si] + cool);
+        dst[di + 1] = Math.min(255, src[si + 1] + cool);
+        dst[di + 2] = Math.min(255, src[si + 2] + cool * 0.92);
       }
     }
-
     o.putImageData(img, 0, 0);
-    return off;
   }
 
-  // Paint one horizontal/slightly-angled paper fold:
-  // - valley ("in"): recessed inward crease (shadow on upper slope, lit ridge on lower slope)
-  // - ridge ("out"): raised outward-protruding fold (bright crest facing top-left light,
-  //   soft cast shadow below the protruding fold so long strips feel accordion-folded naturally)
-  function paintCrease(ctx, ph, cr) {
+  // The light on the slip, over the paper and its print alike: a soft key
+  // light from the top left, the sides and the ends lifting a little off the
+  // table, and each fold. Shade takes the colour down (SHADE(a), drawn over);
+  // light lifts it in proportion (LIFT(k)(a), by colour-dodge: k brighter at
+  // a of its strength), so print on a lit slope is lit as the paper is, not
+  // washed out as a screen of white would leave it.
+  const SHADE = (a) => `rgba(28, 22, 14, ${a})`;
+  const LIFT = (k) => {
+    const v = Math.round(255 * (1 - 1 / (1 + k)));
+    return (a) => `rgba(${v}, ${v}, ${v}, ${a})`;
+  };
+  function paintLight(ctx, ph, folds, tint, deep) {
+    const band = (style, y, h) => {
+      ctx.fillStyle = style;
+      ctx.fillRect(-4, y, PW + 8, h);
+    };
     ctx.save();
-    ctx.translate(PW / 2, cr.y);
-    ctx.rotate(Math.atan2(cr.tilt, PW));
-    const b = cr.band;
-    const s = cr.strength;
-
-    if (cr.type === "out") {
-      // Raised / convex (upward-protruding) fold:
-      // 1) Upper plane tilts toward top-left light -> bright highlight leading up to the sharp apex
-      ctx.globalCompositeOperation = "screen";
-      const upLit = ctx.createLinearGradient(0, -b * 1.15, 0, 2);
-      upLit.addColorStop(0, "rgba(255, 255, 253, 0)");
-      upLit.addColorStop(0.58, `rgba(255, 255, 253, ${0.14 * s})`);
-      upLit.addColorStop(0.92, `rgba(255, 255, 254, ${0.34 * s})`);
-      upLit.addColorStop(1, "rgba(255, 255, 254, 0)");
-      ctx.fillStyle = upLit;
-      ctx.fillRect(-PW * 0.7, -b * 1.15, PW * 1.4, b * 1.15 + 2);
-
-      // 2) Crisp micro-highlight right on the folded apex ridge
-      const crest = ctx.createLinearGradient(0, -3.5, 0, 3.5);
-      crest.addColorStop(0, "rgba(255, 255, 255, 0)");
-      crest.addColorStop(0.45, `rgba(255, 255, 255, ${0.38 * s})`);
-      crest.addColorStop(1, "rgba(255, 255, 255, 0)");
-      ctx.fillStyle = crest;
-      ctx.fillRect(-PW * 0.7, -3.5, PW * 1.4, 7);
-
-      // 3) Lower plane slopes away from light + soft cast shadow underneath the convex fold
-      ctx.globalCompositeOperation = "multiply";
-      const downShade = ctx.createLinearGradient(0, -1, 0, b * 1.35);
-      downShade.addColorStop(0, "rgba(255, 255, 255, 0)");
-      downShade.addColorStop(0.08, `rgba(182, 178, 172, ${0.34 * s})`);
-      downShade.addColorStop(0.32, `rgba(202, 198, 192, ${0.22 * s})`);
-      downShade.addColorStop(0.72, `rgba(222, 219, 214, ${0.08 * s})`);
-      downShade.addColorStop(1, "rgba(255, 255, 255, 0)");
-      ctx.fillStyle = downShade;
-      ctx.fillRect(-PW * 0.7, -1, PW * 1.4, b * 1.35 + 1);
-    } else {
-      // Recessed / concave (inward valley) fold:
-      // 1) Upper slope dips away from light into the crease valley
-      ctx.globalCompositeOperation = "multiply";
-      const sg = ctx.createLinearGradient(0, -b, 0, b * 0.16);
-      sg.addColorStop(0, "rgba(255, 255, 255, 0)");
-      sg.addColorStop(0.66, `rgba(210, 206, 200, ${0.20 * s})`);
-      sg.addColorStop(0.92, `rgba(190, 185, 178, ${0.30 * s})`);
-      sg.addColorStop(1, "rgba(255, 255, 255, 0)");
-      ctx.fillStyle = sg;
-      ctx.fillRect(-PW * 0.7, -b, PW * 1.4, b * 1.16);
-
-      // 2) Lower slope rises back up and catches the light
-      ctx.globalCompositeOperation = "screen";
-      const hg = ctx.createLinearGradient(0, -2, 0, b * 0.95);
-      hg.addColorStop(0, "rgba(255, 255, 253, 0)");
-      hg.addColorStop(0.15, `rgba(255, 255, 253, ${0.26 * s})`);
-      hg.addColorStop(0.56, `rgba(255, 255, 253, ${0.09 * s})`);
-      hg.addColorStop(1, "rgba(255, 255, 253, 0)");
-      ctx.fillStyle = hg;
-      ctx.fillRect(-PW * 0.7, -2, PW * 1.4, b);
-    }
+    const key = ctx.createRadialGradient(PW * 0.22, ph * 0.1, 0, PW * 0.22, ph * 0.1, Math.hypot(PW, ph) * 0.95);
+    key.addColorStop(0, SHADE(0));
+    key.addColorStop(0.35, SHADE(0.008));
+    key.addColorStop(0.7, SHADE(0.03));
+    key.addColorStop(1, SHADE(0.05));
+    band(key, 0, ph);
+    const sides = ctx.createLinearGradient(0, 0, PW, 0);
+    sides.addColorStop(0, SHADE(0.035));
+    sides.addColorStop(0.045, SHADE(0.01));
+    sides.addColorStop(0.12, SHADE(0));
+    sides.addColorStop(0.88, SHADE(0));
+    sides.addColorStop(0.955, SHADE(0.014));
+    sides.addColorStop(1, SHADE(0.042));
+    band(sides, 0, ph);
+    // the top end curls up and so turns from the light; the foot less so
+    const head = ctx.createLinearGradient(0, 0, 0, 44);
+    head.addColorStop(0, SHADE(0.06));
+    head.addColorStop(0.4, SHADE(0.018));
+    head.addColorStop(1, SHADE(0));
+    band(head, 0, 44);
+    const foot = ctx.createLinearGradient(0, ph - 30, 0, ph);
+    foot.addColorStop(0, SHADE(0));
+    foot.addColorStop(0.6, SHADE(0.012));
+    foot.addColorStop(1, SHADE(0.04));
+    band(foot, ph - 30, 30);
+    for (const fd of folds) paintFold(ctx, fd, tint, deep);
     ctx.restore();
   }
 
-  // Post-pass over BOTH paper and printed ink so lighting, alternating valley/ridge paper
-  // creases, curl shading, and thermal-head grain physically unify the ink with the stock.
-  function paintThermalOverprint(ctx, ph, scale, seed, showCreases) {
-    const rnd = mulberry32(seed ^ 0x85ebca6b);
+  // One fold, as it lies once the slip is opened out again. A valley dips
+  // into the table: the slope above it turns from the light and the one
+  // below turns to it, with a fine dark line in the crease. A ridge stands
+  // up off it: lit above, a bright line along its crest, its far side in
+  // shade. Each slope is steepest at the crease and flattens out away from
+  // it; how sharp the fold is wanders along its length; and where it
+  // crosses the print the coating has cracked, so the ink breaks along it.
+  // deep is the Crease depth slider: 0 at its left (no fold to see), 1 at
+  // its middle, 2 at its right.
+  function paintFold(ctx, fd, tint, deep) {
+    const rnd = mulberry32(fd.seed);
+    const s = fd.depth * deep;
+    if (!(s > 0)) return;
+    const X = -PW * 0.6, W = Math.ceil(PW * 1.2);
+    // how strong the fold is along its length, as a gradient from x0 across it
+    const wander = Array.from({ length: 9 }, () => 0.45 + rnd() * 0.55);
+    const along = (g, x0, colour) => {
+      const grad = g.createLinearGradient(x0, 0, x0 + W, 0);
+      wander.forEach((w, k) => grad.addColorStop(k / 8, colour(w)));
+      return grad;
+    };
+    // a slope from the crease out to L on one side (-1 above, 1 below), a
+    // pixel or two over the crease so the turn is not a cut; colour(v) is
+    // its colour at v of its strength. Drawn as a mask a CSS pixel a
+    // sample, which the wander then takes down along the fold.
+    const slope = (side, L, colour, mode) => {
+      const y0 = side < 0 ? -L : -2, h = L + 2;
+      const m = document.createElement("canvas");
+      m.width = W;
+      m.height = h;
+      const g = m.getContext("2d");
+      const grad = g.createLinearGradient(0, 0, 0, h);
+      const stops = [[-side, 0.5], [-side * 2, 0]];
+      for (const d of [0, 1, 2, 3.5, 5.5, 8, 12, 17, 24, 33, 45, 60, 80, 100, 120]) {
+        if (d < L) stops.push([side * d, (0.62 * Math.exp(-d / 7) + 0.38 * Math.exp(-d / 34)) * (1 - (d / L) ** 2)]);
+      }
+      stops.push([side * L, 0]);
+      stops.sort((p, q) => p[0] - q[0]);
+      for (const [y, v] of stops) grad.addColorStop((y - y0) / h, colour(v));
+      g.fillStyle = grad;
+      g.fillRect(0, 0, W, h);
+      g.globalCompositeOperation = "destination-in";
+      g.fillStyle = along(g, 0, (w) => `rgba(0, 0, 0, ${w})`);
+      g.fillRect(0, 0, W, h);
+      ctx.globalCompositeOperation = mode;
+      ctx.drawImage(m, X, y0, W, h);
+    };
+    // the crease itself: a hairline, not quite straight
+    const crease = (y, colour, mode) => {
+      ctx.globalCompositeOperation = mode;
+      ctx.beginPath();
+      for (let x = X; x <= X + W; x += 22) ctx.lineTo(x, y + (rnd() - 0.5) * 0.5);
+      ctx.lineWidth = 0.9;
+      ctx.strokeStyle = along(ctx, X, colour);
+      ctx.stroke();
+    };
     ctx.save();
-
-    // 1. Subtle paper-grain bleed-through over ink so letters feel absorbed into matte fibres
-    const tile = getPaperGrain(scale);
-    const pat = ctx.createPattern(tile, "repeat");
-    if (pat) {
-      const m = new DOMMatrix().translateSelf(53, 71).scaleSelf(220 / tile.width, 220 / tile.height);
-      pat.setTransform(m);
-      ctx.globalAlpha = 0.44;
-      ctx.fillStyle = pat;
-      ctx.fillRect(0, 0, PW, ph);
+    ctx.translate(PW / 2, fd.y);
+    ctx.rotate(Math.atan2(fd.tilt, PW));
+    if (!fd.ridge) {
+      slope(-1, 110, (v) => SHADE(0.05 * s * v), "source-over");
+      slope(1, 80, LIFT(0.024 * s), "color-dodge");
+      crease(0, (w) => SHADE(0.12 * s * w), "source-over");
+    } else {
+      slope(-1, 80, LIFT(0.022 * s), "color-dodge");
+      slope(1, 120, (v) => SHADE(0.055 * s * v), "source-over");
+      crease(-0.6, LIFT(0.05 * s), "color-dodge");
     }
-
-    // 2. Delicate vertical thermal-printhead micro-density streaks
-    ctx.globalAlpha = 1;
-    for (let i = 0; i < 8; i++) {
-      const sx = PAD * 0.4 + rnd() * (PW - PAD * 0.8);
-      const sw = 7 + rnd() * 20;
-      const g = ctx.createLinearGradient(sx, 0, sx + sw, 0);
-      g.addColorStop(0, "rgba(250, 249, 246, 0)");
-      g.addColorStop(0.5, "rgba(250, 249, 246, 0.08)");
-      g.addColorStop(1, "rgba(250, 249, 246, 0)");
-      ctx.fillStyle = g;
-      ctx.fillRect(sx, 0, sw, ph);
+    // the cracked coating: short breaks of bare paper along the crease,
+    // which show where they cross ink and hardly at all where they don't
+    ctx.globalCompositeOperation = "lighten";
+    ctx.fillStyle = `rgb(${tint.rgb.map((v) => Math.round(v * 0.95)).join(", ")})`;
+    const cy = fd.ridge ? -0.8 : -0.1;
+    for (let x = X; x < X + W;) {
+      const len = 0.5 + rnd() * 2.2;
+      if (rnd() < 0.55) {
+        ctx.globalAlpha = Math.min(1, (0.5 + rnd() * 0.5) * deep);
+        ctx.fillRect(x, cy + (rnd() - 0.5) * 0.6, len, 0.4 + rnd() * 0.5);
+      }
+      x += len + rnd() * 3;
     }
-
-    // 3. Natural cross-roll curvature lighting (neutral soft shading across width)
-    ctx.globalCompositeOperation = "multiply";
-    const rollShade = ctx.createLinearGradient(0, 0, PW, 0);
-    rollShade.addColorStop(0, "rgba(220, 218, 214, 0.30)");
-    rollShade.addColorStop(0.05, "rgba(242, 240, 238, 0.09)");
-    rollShade.addColorStop(0.32, "rgba(255, 255, 255, 0)");
-    rollShade.addColorStop(0.76, "rgba(255, 255, 255, 0)");
-    rollShade.addColorStop(0.95, "rgba(234, 232, 228, 0.12)");
-    rollShade.addColorStop(1, "rgba(212, 209, 204, 0.34)");
-    ctx.fillStyle = rollShade;
-    ctx.fillRect(0, 0, PW, ph);
-
-    // 4. Optional alternating physical folds (inward valley + raised outward ridge)
-    if (showCreases) {
-      const creases = ph > 880
-        ? [
-            { type: "in", y: ph * (0.24 + rnd() * 0.04), tilt: (rnd() - 0.5) * 14, band: 34, strength: 0.92 },
-            { type: "out", y: ph * (0.51 + rnd() * 0.05), tilt: (rnd() - 0.5) * 16, band: 40, strength: 1.05 },
-            { type: "in", y: ph * (0.77 + rnd() * 0.04), tilt: (rnd() - 0.5) * 14, band: 34, strength: 0.85 },
-          ]
-        : [
-            { type: "in", y: ph * (0.31 + rnd() * 0.05), tilt: (rnd() - 0.5) * 15, band: 34, strength: 0.92 },
-            { type: "out", y: ph * (0.66 + rnd() * 0.05), tilt: (rnd() - 0.5) * 16, band: 40, strength: 1.05 },
-          ];
-      for (const cr of creases) paintCrease(ctx, ph, cr);
-    }
-
-    // 5. Soft directional studio light from top-left (highlight sheen + gentle lower-right falloff)
-    ctx.globalCompositeOperation = "screen";
-    const sheen = ctx.createRadialGradient(PW * 0.25, ph * 0.14, 8, PW * 0.30, ph * 0.22, Math.max(PW, ph) * 0.72);
-    sheen.addColorStop(0, "rgba(255, 255, 254, 0.22)");
-    sheen.addColorStop(0.45, "rgba(255, 255, 254, 0.06)");
-    sheen.addColorStop(1, "rgba(255, 255, 254, 0)");
-    ctx.fillStyle = sheen;
-    ctx.fillRect(0, 0, PW, ph);
-
-    ctx.globalCompositeOperation = "multiply";
-    const falloff = ctx.createLinearGradient(0, 0, PW * 0.55, ph);
-    falloff.addColorStop(0, "rgba(255, 255, 255, 0)");
-    falloff.addColorStop(0.68, "rgba(255, 255, 255, 0)");
-    falloff.addColorStop(1, "rgba(222, 220, 215, 0.20)");
-    ctx.fillStyle = falloff;
-    ctx.fillRect(0, 0, PW, ph);
-
-    // 6. Subtle top & bottom paper-roll curl shading
-    const topCurl = ctx.createLinearGradient(0, 0, 0, 26);
-    topCurl.addColorStop(0, "rgba(202, 200, 195, 0.28)");
-    topCurl.addColorStop(0.32, "rgba(244, 242, 240, 0.07)");
-    topCurl.addColorStop(1, "rgba(255, 255, 255, 0)");
-    ctx.fillStyle = topCurl;
-    ctx.fillRect(0, 0, PW, 26);
-
-    const footCurl = ctx.createLinearGradient(0, ph - 32, 0, ph);
-    footCurl.addColorStop(0, "rgba(255, 255, 255, 0)");
-    footCurl.addColorStop(0.68, "rgba(226, 224, 220, 0.10)");
-    footCurl.addColorStop(1, "rgba(194, 191, 186, 0.30)");
-    ctx.fillStyle = footCurl;
-    ctx.fillRect(0, ph - 32, PW, 32);
-
     ctx.restore();
   }
 
@@ -652,47 +652,37 @@
   }
 
   // The slip's text, top to bottom, on the paper at (0, 0); the height it
-  // took. Run once on a scratch canvas to measure, then on the card.
-  function slip(ctx, c, icons, scale) {
+  // took. Run once on a scratch canvas to measure, then on the print layer.
+  // What stands out does so as a receipt's print does: by size and weight
+  // first, then by how dense the ink is (ink()). wear is inkLayer's.
+  function slip(ctx, c, icons, scale, wear = 0) {
     const L = PAD, R = PW - PAD, inner = R - L;
-    // Thermal-printer style divider: subtle crisp dashes (optionally double-rule)
+    // a rule as a receipt printer prints one: a row of hyphens, and where it
+    // closes the head and the total a second row under it, like "="
     const rule = (y, strong) => {
-      ctx.save();
-      ctx.strokeStyle = strong ? "rgba(116, 108, 96, 0.52)" : "rgba(138, 130, 118, 0.48)";
-      ctx.lineWidth = strong ? 1.05 : 0.95;
-      ctx.setLineDash(strong ? [4, 3] : [3.5, 4]);
-      ctx.beginPath();
-      ctx.moveTo(L, y + 0.5);
-      ctx.lineTo(R, y + 0.5);
-      ctx.stroke();
-      if (strong) {
-        ctx.strokeStyle = "rgba(138, 130, 118, 0.28)";
-        ctx.beginPath();
-        ctx.moveTo(L, y + 3.5);
-        ctx.lineTo(R, y + 3.5);
-        ctx.stroke();
+      const n = Math.round(inner / 5);
+      const pitch = inner / n;
+      ctx.fillStyle = strong ? ink(0.7) : ink(0.55);
+      for (const dy of strong ? [0, 3] : [0]) {
+        for (let k = 0; k < n; k++) ctx.fillRect(L + pitch * (k + 0.19), y + dy, pitch * 0.62, 1);
       }
-      ctx.restore();
     };
-    // Key-value row with deliberate tonal hierarchy: softer label on left, darker value on right.
+    // a label at the left and its value at the right
     const row = (label, value, y, o = {}) => {
       const px = o.px || 12.2;
-      const labelColour = o.labelColour || o.colour || INK_SOFT;
-      const valueColour = o.valueColour || o.colour || INK;
       ctx.font = f(o.valueWeight || o.weight || 400, px);
-      ctx.fillStyle = valueColour;
+      ctx.fillStyle = o.valueColour || o.colour || INK;
       ctx.textAlign = "right";
       ctx.fillText(value, R, y);
       const vw = ctx.measureText(value).width;
       ctx.font = f(o.labelWeight || o.weight || 400, px);
-      ctx.fillStyle = labelColour;
+      ctx.fillStyle = o.labelColour || o.colour || INK_SOFT;
       ctx.textAlign = "left";
       ctx.fillText(fit(ctx, label, inner - vw - 14), L, y);
     };
-    // Subtle thermal ink-bleed (replaces the heavy floating drop shadow):
-    // mimics ink spreading microscopically into matte paper fibres.
+    // the ink spreading a hair into the paper around bold print, more as the head wears
     const bleed = (on, strong) => {
-      ctx.shadowColor = on ? (strong ? "rgba(27, 26, 28, 0.14)" : "rgba(43, 41, 44, 0.10)") : "transparent";
+      ctx.shadowColor = on && wear > 0 ? (strong ? `rgba(27, 26, 28, ${0.14 * wear})` : `rgba(43, 41, 44, ${0.1 * wear})`) : "transparent";
       ctx.shadowBlur = on ? (strong ? 1.4 : 0.8) : 0;
       ctx.shadowOffsetX = 0;
       ctx.shadowOffsetY = on ? 0.35 : 0;
@@ -700,7 +690,7 @@
     ctx.textBaseline = "alphabetic";
     let y = 0;
 
-    // title (top torn teeth sit in [0..TOOTH], so leave a clean top margin below the teeth)
+    // the title (the top's torn teeth are in [0, TOOTH], so the margin is below them)
     y += 50 + TOOTH;
     ctx.fillStyle = INK_STRONG;
     sized(ctx, 800, 32, c.title, inner);
@@ -748,16 +738,13 @@
     if (c.empty) {
       y += 27;
       ctx.font = f(400, 13.2);
-      ctx.fillStyle = MUTED;
+      ctx.fillStyle = INK_SOFT;
       ctx.textAlign = "left";
       ctx.fillText(c.empty, L, y);
     }
     for (const a of c.agents) {
       y += 27;
-      ctx.save();
-      ctx.globalAlpha = 0.88;
-      drawIcon(ctx, icons.get(a.icon), L, y - 15, 18, scale);
-      ctx.restore();
+      drawIcon(ctx, icons.get(a.icon), L, y - 15, 18, scale, 0.96);
       ctx.font = f(700, 15.2);
       ctx.fillStyle = INK_STRONG;
       bleed(true, false);
@@ -770,10 +757,7 @@
       y += 1;
       for (const m of a.models) {
         y += 25;
-        ctx.save();
-        ctx.globalAlpha = 0.78;
-        drawIcon(ctx, icons.get(m.icon), L + 26, y - 10.5, 12, scale);
-        ctx.restore();
+        drawIcon(ctx, icons.get(m.icon), L + 26, y - 10.5, 12, scale, 0.8);
         ctx.font = f(400, 13);
         ctx.fillStyle = INK;
         ctx.textAlign = "right";
@@ -808,10 +792,9 @@
       if (i) y += 21;
       row(s.label, s.value, y, {
         px: 13.2,
-        labelColour: i === 0 ? INK : INK_SOFT,
+        labelColour: i === 0 ? INK_STRONG : INK_SOFT,
         valueColour: i === 0 ? INK_STRONG : INK,
-        labelWeight: i === 0 ? 700 : 400,
-        valueWeight: i === 0 ? 700 : 400,
+        weight: i === 0 ? 700 : 400,
       });
     });
     if (c.note) {
@@ -836,13 +819,12 @@
     if (state.day !== day || n !== state.drawn) return;
     const scale = Math.max(2, Math.min(3, Math.ceil(window.devicePixelRatio || 1)));
 
-    // measure, then draw (leave room for both top and bottom torn teeth)
+    // measure, then draw (with room for the torn teeth at both ends)
     const ph = slip(document.createElement("canvas").getContext("2d"), c, new Map(), 1) + TOOTH * 2;
     const none = bg.bg === "none";
     const side = none ? 0 : bg.pad;
     const W = PW + side * 2;
     const H = ph + side * 2;
-    const top = side;
     const cv = $("card");
     cv.width = W * scale;
     cv.height = H * scale;
@@ -853,63 +835,57 @@
     // the backdrop the reader picked
     B.paint(ctx, W, H, scale, bg, img);
 
-    // the paper, torn along both top and bottom edges, with layered contact + ambient shadow
+    // the slip: for the same day, the same paper, tear, folds and print
     const seed = seedOf(`${day.date || ""}|${state.span}|${day.from || ""}`);
-    const paperFill = paperTint(state.opts.tone).base;
+    const folds = state.opts.creases ? foldsOf(ph, seed) : [];
+    const deep = state.opts.depth / 50;
+    const tint = paperTint(state.opts.tone);
+    const paper = receiptPath(ph, seed, folds, deep);
     ctx.save();
-    ctx.translate(side, top);
-    const paper = receiptPath(ph, seed);
+    ctx.translate(side, side);
     if (!none) {
-      // Ambient cast shadow
-      ctx.save();
-      ctx.shadowColor = B.meta(bg.bg).shadow;
-      ctx.shadowBlur = 38;
-      ctx.shadowOffsetX = 0;
-      ctx.shadowOffsetY = 16;
-      ctx.fillStyle = paperFill;
-      ctx.fill(paper);
-      ctx.restore();
-      // Tight contact shadow directly beneath the paper edge
-      ctx.save();
-      ctx.shadowColor = "rgba(24, 18, 12, 0.20)";
-      ctx.shadowBlur = 8;
-      ctx.shadowOffsetX = 0;
-      ctx.shadowOffsetY = 2.5;
-      ctx.fillStyle = paperFill;
-      ctx.fill(paper);
-      ctx.restore();
-    } else {
-      ctx.fillStyle = paperFill;
-      ctx.fill(paper);
+      // its shadow on the backdrop: the room's soft light, nearer in, and
+      // where it touches. A shadow's blur and offset are the bitmap's
+      // pixels, not the drawing's, so they are scaled here.
+      const shadow = (colour, blur, dy) => {
+        ctx.save();
+        ctx.shadowColor = colour;
+        ctx.shadowBlur = blur * scale;
+        ctx.shadowOffsetY = dy * scale;
+        ctx.fillStyle = tint.base;
+        ctx.fill(paper);
+        ctx.restore();
+      };
+      shadow(B.meta(bg.bg).shadow, 17, 7.5);
+      shadow("rgba(22, 16, 8, 0.14)", 3.2, 1.3);
+      shadow("rgba(22, 16, 8, 0.2)", 0.7, 0.35);
     }
-
-    // Clip to the torn paper silhouette and paint paper fibres, thermal-rendered ink
-    // (multiplied into stock), and unified physical lighting + concave/convex fold shading.
     ctx.save();
     ctx.clip(paper);
-    paintPaperSurface(ctx, ph, scale, seed, state.opts.tone);
-    // Print text & icons onto an offscreen ink buffer with thermal dot jitter & dropouts,
-    // then composite onto the paper with multiply so pulp grain breathes through ink.
-    const inkLayer = renderThermalInkLayer(c, icons, ph, scale, seed);
-    ctx.save();
+    // the stock
+    ctx.fillStyle = tint.base;
+    ctx.fillRect(-4, 0, PW + 8, ph);
+    ctx.drawImage(paperFormation(ph, seed), 0, 0, PW, Math.ceil(ph));
+    paintTooth(ctx, ph, scale, 1);
+    paintSpecks(ctx, ph, seed);
+    // the print, taken into the coating; on an old slip it has faded a little
     ctx.globalCompositeOperation = "multiply";
-    ctx.drawImage(inkLayer, 0, 0, PW, ph);
-    ctx.restore();
-    // Unified physical lighting, alternating valley & raised folds (if enabled), roll curl, and overprint
-    paintThermalOverprint(ctx, ph, scale, seed, state.opts.creases);
-    // Delicate sunlit inner paper rim
-    ctx.strokeStyle = "rgba(255, 255, 254, 0.72)";
-    ctx.lineWidth = 1.25;
+    ctx.globalAlpha = 1 - tint.warmth * 0.1;
+    ctx.drawImage(inkLayer(c, icons, ph, scale, seed, state.opts.distort / 50), 0, 0, PW, ph);
+    ctx.globalAlpha = 1;
+    ctx.globalCompositeOperation = "source-over";
+    // the coating's tooth shows in the print too
+    paintTooth(ctx, ph, scale, 0.4);
+    paintLight(ctx, ph, folds, tint, deep);
+    // the paper's cut edge, turned a little from the light
+    ctx.strokeStyle = SHADE(0.06);
+    ctx.lineWidth = 1.2;
     ctx.stroke(paper);
     ctx.restore();
-
-    // Hairline outer paper edge so light backdrops still separate cleanly from the slip
-    ctx.save();
-    ctx.strokeStyle = "rgba(72, 70, 66, 0.15)";
-    ctx.lineWidth = 0.75;
+    // and a hairline outside it, so a light backdrop still parts from the slip
+    ctx.strokeStyle = "rgba(60, 56, 50, 0.12)";
+    ctx.lineWidth = 0.6;
     ctx.stroke(paper);
-    ctx.restore();
-
     ctx.restore();
     $("copy").disabled = $("save").disabled = !magpie.image;
     state.size = [W, H];
@@ -1103,6 +1079,10 @@
     draw();
   }
 
+  // a slider's track is filled up to its thumb (style.css's --fill): WebKit
+  // and Chromium draw no progress of their own on a styled slider
+  const fillTrack = (el) => el.style.setProperty("--fill", `${((el.value - el.min) / (el.max - el.min)) * 100}%`);
+
   const pop = $("bg-pop");
   const grid = $("bg-grid");
   function swatch(id) {
@@ -1188,7 +1168,11 @@
     $("blur").value = bg.blur;
     $("dim").value = bg.dim;
     $("tone").value = state.opts.tone;
+    $("distort").value = state.opts.distort;
     $("creases").checked = state.opts.creases;
+    $("depth").value = state.opts.depth;
+    $("depth").disabled = !state.opts.creases;
+    for (const id of ["pad", "blur", "dim", "tone", "distort", "depth"]) fillTrack($(id));
     pop.classList.toggle("photo", B.meta(bg.bg).photo === true);
     pop.classList.toggle("none", bg.bg === "none");
     paintChip();
@@ -1242,13 +1226,18 @@
     else pick({ bg: b.dataset.bg });
   });
   for (const id of ["pad", "blur", "dim"]) $(id).addEventListener("input", (e) => pick({ [id]: e.target.value }));
-  $("tone").addEventListener("input", (e) => {
-    state.opts = normOpts({ ...state.opts, tone: e.target.value });
-    keep();
-    draw();
-  });
+  // the paper's sliders and switch: kept with the backdrop, the card drawn again
+  for (const id of ["tone", "distort", "depth"]) {
+    $(id).addEventListener("input", (e) => {
+      fillTrack(e.target);
+      state.opts = normOpts({ ...state.opts, [id]: e.target.value });
+      keep();
+      draw();
+    });
+  }
   $("creases").addEventListener("change", (e) => {
     state.opts = normOpts({ ...state.opts, creases: !!e.target.checked });
+    $("depth").disabled = !state.opts.creases;
     keep();
     draw();
   });
